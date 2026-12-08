@@ -56,6 +56,7 @@ public sealed class Plugin : IDalamudPlugin
         PluginInterface.UiBuilder.OpenConfigUi += MainWindow.Toggle;
         Framework.Update += Restorer.OnUpdate;
         Framework.Update += Outfitter.OnUpdate;
+        Log.Information($"Dresser Tidy v{typeof(Plugin).Assembly.GetName().Version} loaded from {PluginInterface.AssemblyLocation.FullName}");
     }
 
     public void Dispose()
