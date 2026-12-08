@@ -30,6 +30,13 @@ public sealed class Plugin : IDalamudPlugin
     public Plugin()
     {
         Configuration = PluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
+        if (Configuration.Version < 2)
+        {
+            // 0.1.0 restored too quickly; move old configs to the new, slower default.
+            Configuration.RestoreDelayMs = System.Math.Max(Configuration.RestoreDelayMs, 800);
+            Configuration.Version = 2;
+            Configuration.Save();
+        }
         Restorer = new RestoreQueue();
         MainWindow = new MainWindow(this);
         WindowSystem.AddWindow(MainWindow);
