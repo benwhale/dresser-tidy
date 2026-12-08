@@ -25,7 +25,8 @@ public sealed class MainWindow : Window
     private readonly Dictionary<uint, string> skipNotes = new();
     private DateTime? refreshAt;
 
-    public MainWindow(Plugin plugin) : base("Dresser Tidy###DresserTidyMain")
+    public MainWindow(Plugin plugin)
+        : base($"Dresser Tidy v{typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}###DresserTidyMain")
     {
         this.plugin = plugin;
         Size = new Vector2(780, 560);
