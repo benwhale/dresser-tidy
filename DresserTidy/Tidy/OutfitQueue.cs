@@ -38,6 +38,7 @@ public sealed unsafe class OutfitQueue
         public int PrismsBefore;
         public DateTime OpenedAt;
         public DateTime? WindowGoneSince;
+        public bool Filled;
     }
 
     private readonly Queue<Job> jobs = new();
@@ -162,6 +163,7 @@ public sealed unsafe class OutfitQueue
                 job.Phase = Phase.WaitingForYou;
                 job.OpenedAt = DateTime.UtcNow;
                 job.WindowGoneSince = null;
+                job.Filled = false;
                 nextActionAt = DateTime.UtcNow.AddMilliseconds(500);
                 return;
             }
@@ -169,6 +171,10 @@ public sealed unsafe class OutfitQueue
             case Phase.WaitingForYou:
             {
                 Status = $"{name} ({progress}): check the pieces, then click \"Store as Glamour\" and \"Yes\" in the game window.";
+
+                // The game only pre-selects the piece the window was opened with: select the rest.
+                if (!job.Filled && TrySelectPieces(name))
+                    job.Filled = true;
 
                 // Prisms spent = the game stored it.
                 if (PrismsOwned() < job.PrismsBefore)
@@ -205,6 +211,93 @@ public sealed unsafe class OutfitQueue
     }
 
     // ---- Helpers -------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Selects every piece you have in the open Outfit Glamour window. The window lists the
+    /// outfit's pieces in its agent data; a piece is selected by setting where it is in your
+    /// inventory, then the window is told to redraw. Same approach as HaselTweaks' "Enhanced
+    /// Glamour Dresser" auto-fill (https://github.com/Haselnussbomber/HaselTweaks), extended to
+    /// the Armoury Chest, never using a gearset's copy, and keeping to one quality (NQ or HQ),
+    /// which the window requires.
+    /// Returns true once the window's data was ready (whether or not anything needed selecting).
+    /// </summary>
+    private static bool TrySelectPieces(string outfitName)
+    {
+        if (!AddonVisible(SetConvertAddon)) return false;
+        var agent = AgentMiragePrismPrismSetConvert.Instance();
+        if (agent == null || agent->Data == null || agent->Data->NumItemsInSet == 0) return false;
+
+        var gearset = GearsetItemIds();
+        var im = InventoryManager.Instance();
+        var data = agent->Data;
+
+        // Quality already chosen by a selected piece, if any.
+        bool? quality = null;
+        foreach (ref var item in data->Items)
+        {
+            if (item.ItemId == 0 || item.InventoryType == InventoryType.Invalid) continue;
+            var slot = im->GetInventorySlot(item.InventoryType, (int)item.Slot);
+            if (slot != null && slot->ItemId != 0)
+            {
+                quality = slot->Flags.HasFlag(InventoryItem.ItemFlags.HighQuality);
+                break;
+            }
+        }
+
+        // Find candidates for each unselected piece.
+        var found = new List<(int Index, InventoryType Type, ushort Slot, bool Hq)>();
+        var i = 0;
+        foreach (ref var item in data->Items)
+        {
+            var index = i++;
+            if (item.ItemId == 0 || item.InventoryType != InventoryType.Invalid) continue;
+            if (gearset.Contains(item.ItemId)) continue;
+            var itemId = item.ItemId;
+            foreach (var t in RestoreStep.Bags.Concat(RestoreStep.Armoury))
+            {
+                var c = im->GetInventoryContainer(t);
+                if (c == null || !c->IsLoaded) continue;
+                for (var s = 0; s < c->Size; s++)
+                {
+                    var it = c->GetInventorySlot(s);
+                    if (it != null && it->ItemId == itemId)
+                        found.Add((index, t, (ushort)s, it->Flags.HasFlag(InventoryItem.ItemFlags.HighQuality)));
+                }
+            }
+        }
+
+        // One quality only: keep the one already selected, else whichever covers more pieces.
+        var useHq = quality ?? (found.Where(f => f.Hq).Select(f => f.Index).Distinct().Count() >
+                                found.Where(f => !f.Hq).Select(f => f.Index).Distinct().Count());
+
+        var selected = 0;
+        foreach (var group in found.Where(f => f.Hq == useHq).GroupBy(f => f.Index))
+        {
+            var pick = group.First();
+            data->Items[pick.Index].InventoryType = pick.Type;
+            data->Items[pick.Index].Slot = pick.Slot;
+            selected++;
+        }
+
+        Plugin.Log.Information($"[Outfit] selected {selected} more piece(s) for {outfitName} ({(useHq ? "HQ" : "NQ")})");
+        if (selected > 0)
+            agent->UpdateAddon(4); // redraw the window with the new selection
+        return true;
+    }
+
+    private static HashSet<uint> GearsetItemIds()
+    {
+        var set = new HashSet<uint>();
+        var module = FFXIVClientStructs.FFXIV.Client.UI.Misc.RaptureGearsetModule.Instance();
+        if (module == null) return set;
+        foreach (ref var gs in module->Entries)
+        {
+            if (!gs.Flags.HasFlag(FFXIVClientStructs.FFXIV.Client.UI.Misc.RaptureGearsetModule.GearsetFlag.Exists)) continue;
+            foreach (ref var gi in gs.Items)
+                if (gi.ItemId != 0) set.Add(gi.ItemId % 1_000_000);
+        }
+        return set;
+    }
 
     private static bool AddonVisible(string name)
     {
