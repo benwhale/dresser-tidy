@@ -1,0 +1,58 @@
+using Dalamud.Game.Command;
+using Dalamud.Interface.Windowing;
+using Dalamud.IoC;
+using Dalamud.Plugin;
+using Dalamud.Plugin.Services;
+using DresserTidy.Tidy;
+using DresserTidy.Windows;
+
+namespace DresserTidy;
+
+public sealed class Plugin : IDalamudPlugin
+{
+    [PluginService] internal static IDalamudPluginInterface PluginInterface { get; private set; } = null!;
+    [PluginService] internal static ICommandManager CommandManager { get; private set; } = null!;
+    [PluginService] internal static IDataManager DataManager { get; private set; } = null!;
+    [PluginService] internal static IGameGui GameGui { get; private set; } = null!;
+    [PluginService] internal static IFramework Framework { get; private set; } = null!;
+    [PluginService] internal static IChatGui Chat { get; private set; } = null!;
+    [PluginService] internal static ITextureProvider TextureProvider { get; private set; } = null!;
+    [PluginService] internal static IPluginLog Log { get; private set; } = null!;
+
+    private const string CommandName = "/dressertidy";
+
+    public Configuration Configuration { get; }
+    public RestoreQueue Restorer { get; }
+
+    public readonly WindowSystem WindowSystem = new("DresserTidy");
+    public MainWindow MainWindow { get; }
+
+    public Plugin()
+    {
+        Configuration = PluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
+        Restorer = new RestoreQueue();
+        MainWindow = new MainWindow(this);
+        WindowSystem.AddWindow(MainWindow);
+
+        CommandManager.AddHandler(CommandName, new CommandInfo((_, _) => MainWindow.Toggle())
+        {
+            HelpMessage = "Open Dresser Tidy (use it at the glamour dresser).",
+        });
+
+        PluginInterface.UiBuilder.Draw += WindowSystem.Draw;
+        PluginInterface.UiBuilder.OpenMainUi += MainWindow.Toggle;
+        PluginInterface.UiBuilder.OpenConfigUi += MainWindow.Toggle;
+        Framework.Update += Restorer.OnUpdate;
+    }
+
+    public void Dispose()
+    {
+        Framework.Update -= Restorer.OnUpdate;
+        PluginInterface.UiBuilder.Draw -= WindowSystem.Draw;
+        PluginInterface.UiBuilder.OpenMainUi -= MainWindow.Toggle;
+        PluginInterface.UiBuilder.OpenConfigUi -= MainWindow.Toggle;
+        WindowSystem.RemoveAllWindows();
+        CommandManager.RemoveHandler(CommandName);
+        Restorer.Abort("plugin unloaded");
+    }
+}
