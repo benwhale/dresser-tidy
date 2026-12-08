@@ -361,16 +361,24 @@ public sealed class MainWindow : Window
             ImGui.BulletText($"{dyed} piece(s) are dyed. Outfit glamours don't keep dyes.");
         if (onPlate > 0)
             ImGui.BulletText($"{onPlate} piece(s) are on a glamour plate. Outfit pieces can still go on plates, but check those plates afterwards.");
-        ImGui.BulletText("For each outfit, the game's own Outfit Glamour window opens already filled in.");
-        ImGui.BulletText("Check the pieces it picked, then click \"Store as Glamour\" and \"Yes\". Prisms are only spent on your Yes.");
-        ImGui.BulletText("Closing that window without storing stops the run. Nothing more is taken out.");
+        ImGui.BulletText("For each outfit, the game's own Outfit Glamour window opens with your pieces selected.");
+        var auto = plugin.Configuration.AutoConfirmOutfits;
+        if (ImGui.Checkbox("Click \"Store as Glamour\" and \"Yes\" for me", ref auto))
+        {
+            plugin.Configuration.AutoConfirmOutfits = auto;
+            plugin.Configuration.Save();
+        }
+        ImGui.TextDisabled(auto
+            ? "    Each outfit is stored as soon as it's filled in. If a step doesn't work, it waits for you."
+            : "    You check each outfit and click Store as Glamour, tick the outfit box, and Yes yourself.");
+        ImGui.BulletText("Closing the Outfit Glamour window without storing stops the run. Nothing more is taken out.");
         if (prisms < pieces)
             ImGui.TextColored(ImGuiColors.DalamudOrange, "You don't have enough prisms for all of them. It will stop when you run out.");
         ImGui.Spacing();
 
         if (ImGui.Button("Make outfits"))
         {
-            plugin.Outfitter.Start(outfits, plugin.Configuration.RestoreDelayMs);
+            plugin.Outfitter.Start(outfits, plugin.Configuration.RestoreDelayMs, plugin.Configuration.AutoConfirmOutfits);
             ImGui.CloseCurrentPopup();
         }
         ImGui.SameLine();

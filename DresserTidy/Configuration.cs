@@ -14,5 +14,8 @@ public class Configuration : IPluginConfiguration
     /// <summary>Delay between individual restores, in milliseconds.</summary>
     public int RestoreDelayMs { get; set; } = 800;
 
+    /// <summary>When making outfits, click Store as Glamour, tick "store as outfit glamour" and Yes for you.</summary>
+    public bool AutoConfirmOutfits { get; set; } = true;
+
     public void Save() => Plugin.PluginInterface.SavePluginConfig(this);
 }

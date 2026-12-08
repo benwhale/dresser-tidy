@@ -39,11 +39,17 @@ public sealed unsafe class OutfitQueue
         public DateTime OpenedAt;
         public DateTime? WindowGoneSince;
         public bool Filled;
+        public DateTime FilledAt;
+        public DateTime StoreClickedAt = DateTime.MinValue;
+        public DateTime YesClickedAt = DateTime.MinValue;
+        public DateTime TickedAt = DateTime.MinValue;
+        public bool HandedToYou;
     }
 
     private readonly Queue<Job> jobs = new();
     private DateTime nextActionAt = DateTime.MinValue;
     private int delayMs = 800;
+    private bool autoConfirm = true;
 
     public bool IsRunning => jobs.Count > 0;
 
@@ -72,8 +78,9 @@ public sealed unsafe class OutfitQueue
         return id == 0 ? 0 : InventoryManager.Instance()->GetInventoryItemCount(id);
     }
 
-    public void Start(IEnumerable<OutfitCandidate> outfits, int moveDelayMs)
+    public void Start(IEnumerable<OutfitCandidate> outfits, int moveDelayMs, bool autoConfirmOutfits)
     {
+        autoConfirm = autoConfirmOutfits;
         jobs.Clear();
         OutfitsDone = 0;
         Problems.Clear();
@@ -164,6 +171,10 @@ public sealed unsafe class OutfitQueue
                 job.OpenedAt = DateTime.UtcNow;
                 job.WindowGoneSince = null;
                 job.Filled = false;
+                job.StoreClickedAt = DateTime.MinValue;
+                job.YesClickedAt = DateTime.MinValue;
+                job.TickedAt = DateTime.MinValue;
+                job.HandedToYou = !autoConfirm;
                 nextActionAt = DateTime.UtcNow.AddMilliseconds(500);
                 return;
             }
@@ -174,7 +185,13 @@ public sealed unsafe class OutfitQueue
 
                 // The game only pre-selects the piece the window was opened with: select the rest.
                 if (!job.Filled && TrySelectPieces(name))
+                {
                     job.Filled = true;
+                    job.FilledAt = DateTime.UtcNow;
+                }
+
+                if (job.Filled && !job.HandedToYou && AutoConfirmStep(job, name))
+                    return;
 
                 // Prisms spent = the game stored it.
                 if (PrismsOwned() < job.PrismsBefore)
@@ -201,6 +218,81 @@ public sealed unsafe class OutfitQueue
                 return;
             }
         }
+    }
+
+    /// <summary>
+    /// Clicks through the game's windows for you: Store as Glamour, then in the confirmation tick
+    /// "store as outfit glamour" and press Yes. If any step doesn't happen when expected, it hands
+    /// over to you (the status says what to click) rather than guessing.
+    /// Returns true if it did something this tick.
+    /// </summary>
+    private bool AutoConfirmStep(Job job, string name)
+    {
+        var now = DateTime.UtcNow;
+        var confirm = GameClicks.Addon(SetConvertConfirmAddon);
+
+        if (confirm != null)
+        {
+            if (job.YesClickedAt != DateTime.MinValue) return false; // waiting for the game
+            if (!GameClicks.Tick(confirm, GameClicks.StoreAsOutfitCheckBox))
+            {
+                HandOver(job, name, "couldn't tick \"store as outfit glamour\"");
+                return true;
+            }
+            // Let the tick register before pressing Yes.
+            if (job.TickedAt == DateTime.MinValue)
+            {
+                Plugin.Log.Information($"[Outfit] ticked \"store as outfit glamour\" for {name}");
+                job.TickedAt = now;
+                nextActionAt = now.AddMilliseconds(500);
+                return true;
+            }
+            if (!GameClicks.ClickButton(confirm, GameClicks.YesButton))
+            {
+                HandOver(job, name, "the Yes button isn't available");
+                return true;
+            }
+            Plugin.Log.Information($"[Outfit] clicked Yes for {name}");
+            job.YesClickedAt = now;
+            nextActionAt = now.AddMilliseconds(500);
+            return true;
+        }
+
+        if (job.YesClickedAt != DateTime.MinValue)
+        {
+            // Yes was pressed: give the game time to spend the prisms, else hand over.
+            if (now - job.YesClickedAt > TimeSpan.FromSeconds(6))
+                HandOver(job, name, "the game didn't confirm after Yes");
+            return false;
+        }
+
+        if (job.StoreClickedAt == DateTime.MinValue)
+        {
+            // Let the window redraw with the selected pieces first.
+            if (now - job.FilledAt < TimeSpan.FromMilliseconds(800)) return true;
+            var window = GameClicks.Addon(SetConvertAddon);
+            if (!GameClicks.ClickButton(window, GameClicks.StoreAsGlamourButton))
+            {
+                HandOver(job, name, "the Store as Glamour button isn't available");
+                return true;
+            }
+            Plugin.Log.Information($"[Outfit] clicked Store as Glamour for {name}");
+            job.StoreClickedAt = now;
+            nextActionAt = now.AddMilliseconds(400);
+            return true;
+        }
+
+        // Store was clicked but no confirmation appeared.
+        if (now - job.StoreClickedAt > TimeSpan.FromSeconds(3))
+            HandOver(job, name, "the confirmation didn't appear");
+        return false;
+    }
+
+    private void HandOver(Job job, string name, string why)
+    {
+        job.HandedToYou = true;
+        Plugin.Log.Information($"[Outfit] handing {name} over to you: {why}");
+        Problems.Add($"{name}: {why}, so it's waiting for you to click");
     }
 
     private void Done()
