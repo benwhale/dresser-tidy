@@ -1,1 +1,53 @@
-# dresser-tidy
+# Dresser Tidy
+
+A Dalamud plugin for a glamour dresser that's nearly full. It looks at everything in your dresser and sorts out what's wasting space, then restores the items you tick so you can sell, discard or store them elsewhere.
+
+## Using it
+
+1. Go to an inn room and open the glamour dresser.
+2. Open **Edit Glamour Plates** once so the plugin can see your plates, then close it.
+3. Type `/dressertidy`.
+
+The top line shows how full your dresser is and how many slots your ticks would free. Ticks are shared across tabs, so you can tick things on several tabs and restore them all at once with **Restore N ticked**.
+
+Restoring uses the game's own **Restore Item**. It's free and puts items in your bags or Armoury Chest. It stops if you close the dresser. Items that can't be restored (no space, or a unique item you already hold) are skipped and listed.
+
+Items used on a glamour plate are shown in green. With the default settings, **Tick all** skips them.
+
+## The tabs
+
+| Tab | What it finds |
+|---|---|
+| **Not on a plate** | Dresser items that none of your 20 glamour plates use. |
+| **Outfits** | Loose items that belong to an outfit glamour, and how many slots you'd save by condensing them. If the outfit is already stored, it says so: use **Add Missing Outfit Gear** in the dresser. Otherwise restore the pieces and store them again with the dresser's **Outfit Glamour** button, which costs one prism per piece. |
+| **Lookalikes** | Items with the same model that look identical: NQ and HQ copies, re-releases, recolours. One per group is marked **Keep**: whichever is on a plate, then the one with the most dye channels, then the lowest level (it can glamour onto more gear). **Tick all extras** ticks the others. |
+| **Rebuyable** | Items an NPC sells for gil, sorted by price, so you can buy them back later. Some shops need a quest or achievement first. |
+| **Can't wear** | Gear locked to a race or gender your character isn't. |
+| **Armoire** | Items the armoire accepts. The armoire is free and unlimited, and its items can still go on plates. Restore them here, then store them with [Sort Armoury Chest](https://github.com/benwhale/sort-armoury-chest) or the armoire window. Open the armoire once per session so items already in it are filtered out. |
+
+Each row's **Notes** column also shows the other tabs the item appears on, so you can tell when something is, say, both rebuyable and not on a plate.
+
+## What it doesn't do
+
+- **Discard or sell anything.** Restored items go to your bags, and what happens next is up to you.
+- **Restore outfit glamours.** The dresser's own menu lets you pick which pieces to take out.
+- **Create outfits.** That costs prisms per piece, so it's left to the game's Outfit Glamour window. HaselTweaks' *Enhanced Glamour Dresser* can auto-select the pieces for you.
+
+## Building
+
+Requires the .NET 10 SDK and Dalamud API 15.
+
+```
+cd DresserTidy
+dotnet build -c Release
+```
+
+Then in game, open `/xlsettings` → **Experimental** → **Dev Plugin Locations**, add the full path to `DresserTidy\bin\x64\Release\DresserTidy.dll`, and enable the plugin under `/xlplugins` → **Dev Tools**.
+
+## Not tested in game yet
+
+It compiles against Dalamud 15.0.4.2, but nothing has been tried in game yet. Start by reading the tabs without restoring anything, then try restoring a couple of items. Check `/xllog` if anything looks off.
+
+## Disclaimer
+
+Third-party tools are against the FFXIV Terms of Service. Use at your own risk.
