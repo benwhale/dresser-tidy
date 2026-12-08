@@ -56,11 +56,19 @@ public sealed class OutfitCandidate
     public required List<DresserItem> LoosePieces { get; init; }
     public required int TotalPieces { get; init; }
 
+    /// <summary>Pieces of this outfit already in your bags or Armoury Chest (not in a gearset).</summary>
+    public required List<string> InventoryPieces { get; init; }
+
+    /// <summary>Every item id in this outfit.</summary>
+    public required HashSet<uint> AllPieceIds { get; init; }
+
     /// <summary>The outfit is already stored (partly), so the loose pieces can be added to it.</summary>
     public required bool OutfitAlreadyStored { get; init; }
 
-    /// <summary>Dresser slots freed by condensing.</summary>
+    /// <summary>Dresser slots freed by condensing (a brand-new outfit takes one slot itself).</summary>
     public int SlotsSaved => OutfitAlreadyStored ? LoosePieces.Count : LoosePieces.Count - 1;
+
+    public int PieceCount => LoosePieces.Count + InventoryPieces.Count;
 }
 
 /// <summary>Dresser items that look the same (same slot and model).</summary>
@@ -216,22 +224,66 @@ public static unsafe class DresserScan
     private static void BuildOutfitCandidates(ScanResult result, Lumina.Excel.ExcelSheet<MirageStoreSetItem> setSheet, Lumina.Excel.ExcelSheet<Item> itemSheet)
     {
         var storedOutfits = result.Items.Where(i => i.IsOutfit).Select(i => i.ItemId).ToHashSet();
-        foreach (var group in result.Items.Where(i => !i.IsOutfit && i.OutfitId != null).GroupBy(i => i.OutfitId!.Value))
+        var loose = result.Items.Where(i => !i.IsOutfit && i.OutfitId != null).GroupBy(i => i.OutfitId!.Value)
+            .ToDictionary(g => g.Key, g => g.ToList());
+        var inInventory = OutfitPiecesInInventory();
+
+        foreach (var outfitId in loose.Keys.Union(inInventory.Keys))
         {
-            var stored = storedOutfits.Contains(group.Key);
-            var pieces = group.ToList();
-            if (!stored && pieces.Count < 2) continue; // a lone piece saves nothing
+            var pieces = loose.GetValueOrDefault(outfitId) ?? new List<DresserItem>();
+            var held = inInventory.GetValueOrDefault(outfitId) ?? new List<string>();
+            var stored = storedOutfits.Contains(outfitId);
+            if (!stored && pieces.Count + held.Count < 2) continue; // a lone piece isn't worth an outfit
+            if (!setSheet.TryGetRow(outfitId, out var set)) continue;
 
             result.Outfits.Add(new OutfitCandidate
             {
-                OutfitId = group.Key,
-                OutfitName = itemSheet.TryGetRow(group.Key, out var setItem) ? setItem.Name.ToString() : $"Outfit #{group.Key}",
+                OutfitId = outfitId,
+                OutfitName = itemSheet.TryGetRow(outfitId, out var setItem) ? setItem.Name.ToString() : $"Outfit #{outfitId}",
                 LoosePieces = pieces,
-                TotalPieces = setSheet.TryGetRow(group.Key, out var set) ? OutfitPieces(set).Count() : pieces.Count,
+                InventoryPieces = held,
+                AllPieceIds = OutfitPieces(set).ToHashSet(),
+                TotalPieces = OutfitPieces(set).Count(),
                 OutfitAlreadyStored = stored,
             });
         }
-        result.Outfits.Sort((a, b) => b.SlotsSaved.CompareTo(a.SlotsSaved));
+        result.Outfits.Sort((a, b) => b.SlotsSaved != a.SlotsSaved ? b.SlotsSaved.CompareTo(a.SlotsSaved) : b.PieceCount.CompareTo(a.PieceCount));
+    }
+
+    /// <summary>Outfit pieces sitting in your bags or Armoury Chest, by outfit. Gearset items are left out.</summary>
+    private static Dictionary<uint, List<string>> OutfitPiecesInInventory()
+    {
+        var result = new Dictionary<uint, List<string>>();
+        var gearset = new HashSet<uint>();
+        var module = FFXIVClientStructs.FFXIV.Client.UI.Misc.RaptureGearsetModule.Instance();
+        if (module != null)
+            foreach (ref var gs in module->Entries)
+            {
+                if (!gs.Flags.HasFlag(FFXIVClientStructs.FFXIV.Client.UI.Misc.RaptureGearsetModule.GearsetFlag.Exists)) continue;
+                foreach (ref var gi in gs.Items)
+                    if (gi.ItemId != 0) gearset.Add(gi.ItemId % 1_000_000);
+            }
+
+        var im = InventoryManager.Instance();
+        var items = Plugin.DataManager.GetExcelSheet<Item>();
+        foreach (var t in RestoreStep.Bags.Concat(RestoreStep.Armoury))
+        {
+            var c = im->GetInventoryContainer(t);
+            if (c == null || !c->IsLoaded) continue;
+            for (var i = 0; i < c->Size; i++)
+            {
+                var it = c->GetInventorySlot(i);
+                if (it == null || it->ItemId == 0 || gearset.Contains(it->ItemId)) continue;
+                if (!OutfitsByItem.TryGetValue(it->ItemId, out var sets)) continue;
+                var name = items.TryGetRow(it->ItemId, out var row) ? row.Name.ToString() : $"#{it->ItemId}";
+                foreach (var set in sets)
+                {
+                    if (!result.TryGetValue(set, out var list)) result[set] = list = new List<string>();
+                    list.Add(name);
+                }
+            }
+        }
+        return result;
     }
 
     private static void BuildLookalikes(ScanResult result)
