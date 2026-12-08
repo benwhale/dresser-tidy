@@ -31,6 +31,11 @@ public sealed class MainWindow : Window
         Size = new Vector2(780, 560);
         SizeCondition = ImGuiCond.FirstUseEver;
         plugin.Restorer.Finished += OnRestoreFinished;
+        plugin.Outfitter.Finished += () =>
+        {
+            Refresh();
+            refreshAt = DateTime.UtcNow.AddSeconds(1.5);
+        };
     }
 
     public override void OnOpen() => Refresh();
@@ -78,7 +83,7 @@ public sealed class MainWindow : Window
 
     public override void Draw()
     {
-        if (refreshAt is { } at && DateTime.UtcNow >= at && !plugin.Restorer.IsRunning)
+        if (refreshAt is { } at && DateTime.UtcNow >= at && !plugin.Busy)
         {
             refreshAt = null;
             Refresh();
@@ -86,7 +91,7 @@ public sealed class MainWindow : Window
         }
 
         var open = DresserScan.DresserOpen;
-        if (open != wasOpen && !plugin.Restorer.IsRunning)
+        if (open != wasOpen && !plugin.Busy)
         {
             wasOpen = open;
             Refresh();
@@ -131,7 +136,7 @@ public sealed class MainWindow : Window
         ImGui.SameLine();
         ImGui.TextDisabled($"· ticked: {ticked.Count} (frees {ticked.Count})");
 
-        var running = plugin.Restorer.IsRunning;
+        var running = plugin.Busy;
         var dresserOpen = DresserScan.DresserOpen;
         ImGui.SameLine(0, 20 * ImGuiHelpers.GlobalScale);
         using (ImRaii.Disabled(running || ticked.Count == 0 || !dresserOpen))
@@ -149,7 +154,11 @@ public sealed class MainWindow : Window
         ImGui.SameLine();
         if (running)
         {
-            if (ImGui.Button("Stop")) plugin.Restorer.Abort("stopped by you");
+            if (ImGui.Button("Stop"))
+            {
+                plugin.Restorer.Abort("stopped by you");
+                plugin.Outfitter.Abort("stopped by you");
+            }
         }
         else if (ImGui.Button("Refresh"))
         {
@@ -173,8 +182,20 @@ public sealed class MainWindow : Window
         if (ticked.Count > free)
             ImGui.TextColored(ImGuiColors.DalamudOrange, $"You've ticked more than you have bag space for. Extra items will be skipped.");
 
+        var o = plugin.Outfitter;
+        if (!string.IsNullOrEmpty(o.Status) && (o.IsRunning || !plugin.Restorer.IsRunning))
+        {
+            ImGui.TextDisabled(o.Status);
+            if (o.Problems.Count > 0 && !o.IsRunning)
+            {
+                ImGui.SameLine();
+                ImGui.TextColored(ImGuiColors.DalamudOrange, "(hover for notes)");
+                if (ImGui.IsItemHovered()) ImGui.SetTooltip(string.Join("\n", o.Problems.Take(30)));
+            }
+        }
+
         var r = plugin.Restorer;
-        if (!string.IsNullOrEmpty(r.Status))
+        if (!string.IsNullOrEmpty(r.Status) && !o.IsRunning)
         {
             ImGui.TextDisabled(r.Status);
             if (r.Failed.Count > 0 && !r.IsRunning)
@@ -213,6 +234,9 @@ public sealed class MainWindow : Window
             return;
         }
 
+        DrawMakeOutfits(s.Outfits, "all");
+        ImGui.Spacing();
+
         using var child = ImRaii.Child("outfits", Vector2.Zero);
         foreach (var o in s.Outfits)
         {
@@ -220,6 +244,8 @@ public sealed class MainWindow : Window
             var header = $"{o.OutfitName}: {o.LoosePieces.Count} loose of {o.TotalPieces} pieces, saves {o.SlotsSaved} slot{(o.SlotsSaved == 1 ? "" : "s")}" +
                          (o.OutfitAlreadyStored ? " (outfit already stored, add these to it)" : "");
             if (!ImGui.CollapsingHeader(header)) continue;
+            DrawMakeOutfits([o], $"one{o.OutfitId}");
+            ImGui.SameLine();
             if (ImGui.SmallButton("Tick these pieces"))
                 foreach (var p in o.LoosePieces) ticked.Add(p.Index);
             ImGui.SameLine();
@@ -286,6 +312,54 @@ public sealed class MainWindow : Window
         var items = s.Items.Where(i => i.ArmoireId != null && !i.AlreadyInArmoire).ToList();
         SelectButtons(items);
         ItemTable("armoire", items, false, ("Notes", i => Notes(i)));
+    }
+
+    /// <summary>"Make outfit(s)" button with a confirmation showing prism cost, slots freed and dye loss.</summary>
+    private void DrawMakeOutfits(List<OutfitCandidate> outfits, string id)
+    {
+        var pieces = outfits.Sum(o => o.LoosePieces.Count);
+        var saves = outfits.Sum(o => Math.Max(0, o.SlotsSaved));
+        var dyed = outfits.Sum(o => o.LoosePieces.Count(p => p.IsDyed));
+        var onPlate = outfits.Sum(o => o.LoosePieces.Count(p => p.IsOnPlate));
+        var prisms = OutfitQueue.PrismsOwned();
+        var single = outfits.Count == 1;
+
+        using (ImRaii.Disabled(plugin.Busy || !DresserScan.DresserOpen))
+        {
+            var label = single ? "Make this outfit" : $"Make all {outfits.Count} outfits";
+            var clicked = single ? ImGui.SmallButton($"{label}###make{id}") : ImGui.Button($"{label}###make{id}");
+            if (clicked) ImGui.OpenPopup($"confirm{id}");
+        }
+        if (!single)
+        {
+            ImGui.SameLine();
+            ImGui.TextDisabled($"{pieces} pieces, about {pieces} prisms (you have {prisms}), frees about {saves} slots");
+        }
+
+        using var popup = ImRaii.Popup($"confirm{id}");
+        if (!popup) return;
+
+        ImGui.Text(single ? $"Make {outfits[0].OutfitName}?" : $"Make {outfits.Count} outfit glamours?");
+        ImGui.Spacing();
+        ImGui.BulletText($"Takes {pieces} piece(s) out of the dresser and stores them as outfits, one outfit at a time.");
+        ImGui.BulletText($"Uses one glamour prism per piece: about {pieces}. You have {prisms}.");
+        ImGui.BulletText($"Frees about {saves} dresser slot(s).");
+        if (dyed > 0)
+            ImGui.BulletText($"{dyed} piece(s) are dyed. Outfit glamours don't keep dyes.");
+        if (onPlate > 0)
+            ImGui.BulletText($"{onPlate} piece(s) are on a glamour plate. Outfit pieces can still go on plates, but check those plates afterwards.");
+        ImGui.BulletText("Pieces in a gearset are left out, and NQ/HQ won't be mixed in one outfit.");
+        if (prisms < pieces)
+            ImGui.TextColored(ImGuiColors.DalamudOrange, "You don't have enough prisms for all of them. It will stop when you run out.");
+        ImGui.Spacing();
+
+        if (ImGui.Button("Make outfits"))
+        {
+            plugin.Outfitter.Start(outfits, plugin.Configuration.RestoreDelayMs);
+            ImGui.CloseCurrentPopup();
+        }
+        ImGui.SameLine();
+        if (ImGui.Button("Cancel")) ImGui.CloseCurrentPopup();
     }
 
     // ---- Shared bits -------------------------------------------------------------------------

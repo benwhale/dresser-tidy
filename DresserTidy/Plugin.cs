@@ -23,6 +23,10 @@ public sealed class Plugin : IDalamudPlugin
 
     public Configuration Configuration { get; }
     public RestoreQueue Restorer { get; }
+    public OutfitQueue Outfitter { get; }
+
+    /// <summary>Either queue is working (only one runs at a time).</summary>
+    public bool Busy => Restorer.IsRunning || Outfitter.IsRunning;
 
     public readonly WindowSystem WindowSystem = new("DresserTidy");
     public MainWindow MainWindow { get; }
@@ -38,6 +42,7 @@ public sealed class Plugin : IDalamudPlugin
             Configuration.Save();
         }
         Restorer = new RestoreQueue();
+        Outfitter = new OutfitQueue();
         MainWindow = new MainWindow(this);
         WindowSystem.AddWindow(MainWindow);
 
@@ -50,16 +55,19 @@ public sealed class Plugin : IDalamudPlugin
         PluginInterface.UiBuilder.OpenMainUi += MainWindow.Toggle;
         PluginInterface.UiBuilder.OpenConfigUi += MainWindow.Toggle;
         Framework.Update += Restorer.OnUpdate;
+        Framework.Update += Outfitter.OnUpdate;
     }
 
     public void Dispose()
     {
         Framework.Update -= Restorer.OnUpdate;
+        Framework.Update -= Outfitter.OnUpdate;
         PluginInterface.UiBuilder.Draw -= WindowSystem.Draw;
         PluginInterface.UiBuilder.OpenMainUi -= MainWindow.Toggle;
         PluginInterface.UiBuilder.OpenConfigUi -= MainWindow.Toggle;
         WindowSystem.RemoveAllWindows();
         CommandManager.RemoveHandler(CommandName);
         Restorer.Abort("plugin unloaded");
+        Outfitter.Abort("plugin unloaded");
     }
 }

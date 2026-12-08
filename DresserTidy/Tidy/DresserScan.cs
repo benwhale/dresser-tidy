@@ -41,6 +41,9 @@ public sealed class DresserItem
     /// <summary>Why your character can't wear it (race/gender lock), if so.</summary>
     public string? CantWearReason { get; set; }
 
+    /// <summary>A dye is applied (outfit glamours lose dyes when pieces are stored).</summary>
+    public bool IsDyed { get; set; }
+
     public bool IsOnPlate => OnPlates.Count > 0;
     public string DisplayName => IsHq ? $"{Name} " : Name;
 }
@@ -182,6 +185,8 @@ public static unsafe class DresserScan
 
             if (!isOutfit)
             {
+                entry.IsDyed = mm->PrismBoxStain0Ids[i] != 0 || mm->PrismBoxStain1Ids[i] != 0;
+
                 if (ArmoireByItem.TryGetValue(id, out var cab))
                 {
                     entry.ArmoireId = cab;
