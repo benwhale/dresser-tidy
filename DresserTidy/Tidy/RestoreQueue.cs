@@ -88,12 +88,14 @@ public sealed unsafe class RestoreQueue
             var arrived = InventoryCount(job.Item) > job.InventoryCountBefore;
             if (left && arrived)
             {
+                Plugin.Log.Information($"[Restore] arrived after {(DateTime.UtcNow - job.IssuedAt).TotalMilliseconds:F0} ms: {job.Item.Name}");
                 jobs.Dequeue();
                 Done++;
                 Next(delayMs);
                 return;
             }
             if (DateTime.UtcNow - job.IssuedAt < ArriveTimeout) return;
+            Plugin.Log.Information($"[Restore] timed out waiting (leftDresser={left} arrived={arrived}): {State(job, -1)}");
 
             if (left)
             {
@@ -125,9 +127,10 @@ public sealed unsafe class RestoreQueue
         job.Attempts++;
         job.DresserCountBefore = DresserCount(job.Item.RawId);
         job.InventoryCountBefore = InventoryCount(job.Item);
-        Plugin.Log.Debug($"RestorePrismBoxItem({index}) for {job.Item.Name}, attempt {job.Attempts}");
+        Plugin.Log.Information($"[Restore] sending: {State(job, index)}");
         if (!MirageManager.Instance()->RestorePrismBoxItem((uint)index))
         {
+            Plugin.Log.Information($"[Restore] game refused before sending: {State(job, index)}");
             // Usually just too soon after the previous one. Wait longer and try again.
             job.IssuedAt = DateTime.MinValue;
             nextActionAt = DateTime.UtcNow + RefusedRetryDelay;
@@ -144,7 +147,7 @@ public sealed unsafe class RestoreQueue
         jobs.Dequeue();
         Failed.Add($"{job.Item.Name}: {reason}");
         Skipped.Add((job.Item, reason));
-        Plugin.Log.Warning($"Skipped {job.Item.Name}: {reason}");
+        Plugin.Log.Warning($"[Restore] skipped ({reason}): {State(job, -1)}");
         Next(delayMs);
     }
 
@@ -187,8 +190,39 @@ public sealed unsafe class RestoreQueue
         return -1;
     }
 
-    private static int InventoryCount(DresserItem item) =>
-        InventoryManager.Instance()->GetInventoryItemCount(item.ItemId, item.IsHq, false, true);
+    // NQ + HQ together, so a wrong guess about the dresser's HQ flag can't hide an arrival.
+    private static int InventoryCount(DresserItem item)
+    {
+        var im = InventoryManager.Instance();
+        return im->GetInventoryItemCount(item.ItemId, false, false, true) + im->GetInventoryItemCount(item.ItemId, true, false, true);
+    }
+
+    private static int FreeArmourySlots()
+    {
+        var im = InventoryManager.Instance();
+        var free = 0;
+        foreach (var t in new[]
+                 {
+                     InventoryType.ArmoryMainHand, InventoryType.ArmoryOffHand, InventoryType.ArmoryHead, InventoryType.ArmoryBody,
+                     InventoryType.ArmoryHands, InventoryType.ArmoryLegs, InventoryType.ArmoryFeets, InventoryType.ArmoryEar,
+                     InventoryType.ArmoryNeck, InventoryType.ArmoryWrist, InventoryType.ArmoryRings,
+                 })
+        {
+            var c = im->GetInventoryContainer(t);
+            if (c == null || !c->IsLoaded) continue;
+            for (var i = 0; i < c->Size; i++)
+            {
+                var it = c->GetInventorySlot(i);
+                if (it != null && it->ItemId == 0) free++;
+            }
+        }
+        return free;
+    }
+
+    private static string State(Job job, int index) =>
+        $"item={job.Item.Name} id={job.Item.ItemId} raw={job.Item.RawId} hq={job.Item.IsHq} unique={job.IsUnique} " +
+        $"dresserIndex={index} inDresser={DresserCount(job.Item.RawId)} inInventory={InventoryCount(job.Item)} " +
+        $"freeBag={FreeBagSlots()} freeArmoury={FreeArmourySlots()} attempt={job.Attempts}";
 
     /// <summary>Free slots in your four inventory bags (restored gear can also land in the Armoury Chest).</summary>
     public static int FreeBagSlots() => (int)InventoryManager.Instance()->GetEmptySlotsInBag();
