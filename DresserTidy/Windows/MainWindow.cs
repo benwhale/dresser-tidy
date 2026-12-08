@@ -108,6 +108,13 @@ public sealed class MainWindow : Window
         }
 
         DrawHeader(s);
+        if (plugin.Outfitter.WaitingForYou)
+        {
+            ImGui.Spacing();
+            ImGui.TextColored(ImGuiColors.DalamudYellow,
+                $"Your turn: in the game's Outfit Glamour window for {plugin.Outfitter.CurrentOutfit}, check the pieces, then click \"Store as Glamour\" and \"Yes\".");
+            ImGui.TextDisabled($"Outfit {plugin.Outfitter.OutfitsDone + 1} of {plugin.Outfitter.OutfitsTotal}. Close that window to stop.");
+        }
         ImGui.Separator();
 
         using var tabs = ImRaii.TabBar("tabs");
@@ -242,7 +249,9 @@ public sealed class MainWindow : Window
         foreach (var o in s.Outfits)
         {
             using var id = ImRaii.PushId((int)o.OutfitId);
-            var header = $"{o.OutfitName}: {o.LoosePieces.Count} loose of {o.TotalPieces} pieces, saves {o.SlotsSaved} slot{(o.SlotsSaved == 1 ? "" : "s")}" +
+            var where = o.InventoryPieces.Count > 0 ? $"{o.LoosePieces.Count} in dresser + {o.InventoryPieces.Count} in your bags" : $"{o.LoosePieces.Count} loose";
+            var saving = o.SlotsSaved > 0 ? $"saves {o.SlotsSaved} slot{(o.SlotsSaved == 1 ? "" : "s")}" : o.SlotsSaved == 0 ? "saves no slots" : "uses 1 slot";
+            var header = $"{o.OutfitName}: {where} of {o.TotalPieces} pieces, {saving}" +
                          (o.OutfitAlreadyStored ? " (outfit already stored, add these to it)" : "");
             if (!ImGui.CollapsingHeader(header)) continue;
             DrawMakeOutfits([o], $"one{o.OutfitId}");
@@ -252,7 +261,10 @@ public sealed class MainWindow : Window
             ImGui.SameLine();
             if (ImGui.SmallButton("Untick"))
                 foreach (var p in o.LoosePieces) ticked.Remove(p.Index);
-            ItemTable($"o{o.OutfitId}", o.LoosePieces, true, ("Notes", i => Notes(i)));
+            if (o.InventoryPieces.Count > 0)
+                ImGui.TextDisabled("Already in your bags or Armoury Chest: " + string.Join(", ", o.InventoryPieces));
+            if (o.LoosePieces.Count > 0)
+                ItemTable($"o{o.OutfitId}", o.LoosePieces, true, ("Notes", i => Notes(i)));
         }
     }
 
@@ -318,7 +330,7 @@ public sealed class MainWindow : Window
     /// <summary>"Make outfit(s)" button with a confirmation showing prism cost, slots freed and dye loss.</summary>
     private void DrawMakeOutfits(List<OutfitCandidate> outfits, string id)
     {
-        var pieces = outfits.Sum(o => o.LoosePieces.Count);
+        var pieces = outfits.Sum(o => o.PieceCount);
         var saves = outfits.Sum(o => Math.Max(0, o.SlotsSaved));
         var dyed = outfits.Sum(o => o.LoosePieces.Count(p => p.IsDyed));
         var onPlate = outfits.Sum(o => o.LoosePieces.Count(p => p.IsOnPlate));
@@ -342,14 +354,16 @@ public sealed class MainWindow : Window
 
         ImGui.Text(single ? $"Make {outfits[0].OutfitName}?" : $"Make {outfits.Count} outfit glamours?");
         ImGui.Spacing();
-        ImGui.BulletText($"Takes {pieces} piece(s) out of the dresser and stores them as outfits, one outfit at a time.");
+        ImGui.BulletText($"Works through {pieces} piece(s), one outfit at a time, taking any that are in the dresser out first.");
         ImGui.BulletText($"Uses one glamour prism per piece: about {pieces}. You have {prisms}.");
         ImGui.BulletText($"Frees about {saves} dresser slot(s).");
         if (dyed > 0)
             ImGui.BulletText($"{dyed} piece(s) are dyed. Outfit glamours don't keep dyes.");
         if (onPlate > 0)
             ImGui.BulletText($"{onPlate} piece(s) are on a glamour plate. Outfit pieces can still go on plates, but check those plates afterwards.");
-        ImGui.BulletText("Pieces in a gearset are left out, and NQ/HQ won't be mixed in one outfit.");
+        ImGui.BulletText("For each outfit, the game's own Outfit Glamour window opens already filled in.");
+        ImGui.BulletText("Check the pieces it picked, then click \"Store as Glamour\" and \"Yes\". Prisms are only spent on your Yes.");
+        ImGui.BulletText("Closing that window without storing stops the run. Nothing more is taken out.");
         if (prisms < pieces)
             ImGui.TextColored(ImGuiColors.DalamudOrange, "You don't have enough prisms for all of them. It will stop when you run out.");
         ImGui.Spacing();

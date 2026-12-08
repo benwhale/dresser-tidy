@@ -4,28 +4,30 @@ using System.Linq;
 using Dalamud.Game;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
-using FFXIVClientStructs.FFXIV.Client.UI.Misc;
+using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using Lumina.Excel.Sheets;
 
 namespace DresserTidy.Tidy;
 
 /// <summary>
-/// Turns loose dresser pieces into outfit glamours, one outfit at a time:
+/// Turns loose dresser pieces into outfit glamours, one outfit at a time, through the game's own
+/// Outfit Glamour window:
 ///   1. restore that outfit's loose pieces from the dresser (one by one, each confirmed),
-///   2. store them as an outfit glamour with the game's own function: a new outfit
-///      (MirageManager.StoreNewOutfit), or added to one already in the dresser
-///      (MirageManager.StoreExistingOutfit),
-///   3. wait for the game to confirm (the pieces leave your inventory), then the next outfit.
-/// One glamour prism is used per piece stored. Pieces used by a gearset are never stored, and
-/// an outfit's pieces must all be the same quality (NQ or HQ), as the game requires.
+///   2. open the game's Outfit Glamour window for that outfit, already filled in
+///      (AgentMiragePrismPrismSetConvert.Open, the same thing the dresser's button does),
+///   3. you check it and click "Store as Glamour" then "Yes" (that's when prisms are spent),
+///   4. once the game confirms (prisms spent), move on to the next outfit.
+/// Calling the store function directly is accepted locally but ignored by the server, so the
+/// game's window is the reliable route. If you close the window without storing, or anything
+/// fails, the whole run stops so it doesn't keep pulling more items out.
 /// </summary>
 public sealed unsafe class OutfitQueue
 {
-    private const int MaxStoreAttempts = 3;
-    private static readonly TimeSpan StoreTimeout = TimeSpan.FromSeconds(8);
-    private static readonly TimeSpan RefusedRetryDelay = TimeSpan.FromMilliseconds(1500);
+    public const string SetConvertAddon = "MiragePrismPrismSetConvert";
+    public const string SetConvertConfirmAddon = "MiragePrismPrismSetConvertC";
+    private static readonly TimeSpan ClosedGrace = TimeSpan.FromSeconds(2);
 
-    private enum Phase { Restoring, Storing, WaitingForStore }
+    private enum Phase { Restoring, Opening, WaitingForYou }
 
     private sealed class Job
     {
@@ -33,11 +35,9 @@ public sealed unsafe class OutfitQueue
         public required List<RestoreStep> Restores { get; init; }
         public int RestoreIndex;
         public Phase Phase = Phase.Restoring;
-        public int StoreAttempts;
-        public DateTime StoreIssuedAt;
-        public List<uint> StoredItemIds = new();
-        public Dictionary<uint, int> CountsBefore = new();
         public int PrismsBefore;
+        public DateTime OpenedAt;
+        public DateTime? WindowGoneSince;
     }
 
     private readonly Queue<Job> jobs = new();
@@ -45,8 +45,12 @@ public sealed unsafe class OutfitQueue
     private int delayMs = 800;
 
     public bool IsRunning => jobs.Count > 0;
+
+    /// <summary>The game's Outfit Glamour window is open and waiting for you to click Store / Yes.</summary>
+    public bool WaitingForYou => jobs.Count > 0 && jobs.Peek().Phase == Phase.WaitingForYou;
+    public string? CurrentOutfit => jobs.Count > 0 ? jobs.Peek().Outfit.OutfitName : null;
     public int OutfitsDone { get; private set; }
-    public int PiecesStored { get; private set; }
+    public int OutfitsTotal { get; private set; }
     public List<string> Problems { get; } = new();
     public string Status { get; private set; } = "";
 
@@ -71,11 +75,11 @@ public sealed unsafe class OutfitQueue
     {
         jobs.Clear();
         OutfitsDone = 0;
-        PiecesStored = 0;
         Problems.Clear();
         delayMs = Math.Clamp(moveDelayMs, 300, 3000);
         foreach (var o in outfits)
             jobs.Enqueue(new Job { Outfit = o, Restores = o.LoosePieces.Select(p => new RestoreStep(p)).ToList() });
+        OutfitsTotal = jobs.Count;
         nextActionAt = DateTime.UtcNow;
         Status = jobs.Count > 0 ? "Making outfits..." : "Nothing to do.";
     }
@@ -94,18 +98,19 @@ public sealed unsafe class OutfitQueue
     public void OnUpdate(IFramework framework)
     {
         if (jobs.Count == 0 || DateTime.UtcNow < nextActionAt) return;
-        if (!DresserScan.DresserOpen) { Abort("the glamour dresser was closed"); return; }
+        if (!DresserScan.DresserOpen && !AddonVisible(SetConvertAddon)) { Abort("the glamour dresser was closed"); return; }
 
         var job = jobs.Peek();
         var name = job.Outfit.OutfitName;
-        var progress = $"{OutfitsDone + 1} of {OutfitsDone + jobs.Count}";
+        var progress = $"{OutfitsDone + 1} of {OutfitsTotal}";
 
         switch (job.Phase)
         {
             case Phase.Restoring:
+            {
                 if (job.RestoreIndex >= job.Restores.Count)
                 {
-                    job.Phase = Phase.Storing;
+                    job.Phase = Phase.Opening;
                     nextActionAt = DateTime.UtcNow.AddMilliseconds(delayMs);
                     return;
                 }
@@ -117,176 +122,101 @@ public sealed unsafe class OutfitQueue
                         nextActionAt = step.WaitUntil;
                         return;
                     case StepResult.Failed:
-                        // Not fatal: if you already hold a copy, that copy can be used instead.
+                        // Not fatal: if you already hold a copy, the game window will use that one.
                         Problems.Add($"{name}: couldn't take out {step.Item.Name} ({step.FailReason})");
                         break;
                 }
                 job.RestoreIndex++;
                 nextActionAt = DateTime.UtcNow.AddMilliseconds(delayMs);
                 return;
+            }
 
-            case Phase.Storing:
-                Status = $"{name} ({progress}): storing as an outfit";
-                Store(job);
-                return;
-
-            case Phase.WaitingForStore:
-                var gone = job.StoredItemIds.All(id => RestoreStep.InventoryCount(id) < job.CountsBefore[id]);
-                if (gone)
+            case Phase.Opening:
+            {
+                Status = $"{name} ({progress}): opening the Outfit Glamour window";
+                var piece = FirstPieceInInventory(job.Outfit);
+                if (piece is not { } p)
                 {
-                    Plugin.Log.Information($"[Outfit] stored {name}: {job.StoredItemIds.Count} pieces");
-                    FinishJob(job, success: true);
+                    Abort($"none of the {name} pieces are in your bags or Armoury Chest");
                     return;
                 }
-                if (DateTime.UtcNow - job.StoreIssuedAt < StoreTimeout) return;
 
-                Plugin.Log.Information($"[Outfit] timed out waiting for {name}; prisms {job.PrismsBefore} -> {PrismsOwned()}");
+                var pieceCount = job.Outfit.PieceCount;
+                job.PrismsBefore = PrismsOwned();
+                if (job.PrismsBefore < pieceCount)
+                {
+                    Abort($"not enough glamour prisms for {name} (needs about {pieceCount}, you have {job.PrismsBefore})");
+                    return;
+                }
+
+                var dresser = Plugin.GameGui.GetAddonByName(DresserScan.DresserAddon);
+                var dresserId = dresser.IsNull ? (ushort)0 : dresser.Id;
+                var agent = AgentMiragePrismPrismSetConvert.Instance();
+                Plugin.Log.Information($"[Outfit] opening the Outfit Glamour window for {name} with {p.ItemId} at {p.Type}[{p.Slot}] (dresser addon {dresserId})");
+                if (agent == null || !agent->Open(p.ItemId, p.Type, p.Slot, 0, dresserId, true))
+                {
+                    Abort($"the game wouldn't open the Outfit Glamour window for {name}");
+                    return;
+                }
+
+                job.Phase = Phase.WaitingForYou;
+                job.OpenedAt = DateTime.UtcNow;
+                job.WindowGoneSince = null;
+                nextActionAt = DateTime.UtcNow.AddMilliseconds(500);
+                return;
+            }
+
+            case Phase.WaitingForYou:
+            {
+                Status = $"{name} ({progress}): check the pieces, then click \"Store as Glamour\" and \"Yes\" in the game window.";
+
+                // Prisms spent = the game stored it.
                 if (PrismsOwned() < job.PrismsBefore)
                 {
-                    FinishJob(job, success: true); // prisms were spent, so it went through
+                    Plugin.Log.Information($"[Outfit] stored {name}: prisms {job.PrismsBefore} -> {PrismsOwned()}");
+                    jobs.Dequeue();
+                    OutfitsDone++;
+                    // Give the game a moment to settle (and close/refresh its window) before the next outfit.
+                    nextActionAt = DateTime.UtcNow.AddMilliseconds(Math.Max(delayMs, 1200));
+                    if (jobs.Count == 0) Done();
                     return;
                 }
-                job.Phase = Phase.Storing; // try again
-                nextActionAt = DateTime.UtcNow + RefusedRetryDelay;
-                return;
-        }
-    }
 
-    private void Store(Job job)
-    {
-        var name = job.Outfit.OutfitName;
-        if (job.StoreAttempts >= MaxStoreAttempts)
-        {
-            Problems.Add($"{name}: the game wouldn't store the outfit");
-            FinishJob(job, success: false);
-            return;
-        }
-
-        if (!Plugin.DataManager.GetExcelSheet<MirageStoreSetItem>().TryGetRow(job.Outfit.OutfitId, out var set))
-        {
-            Problems.Add($"{name}: unknown outfit");
-            FinishJob(job, success: false);
-            return;
-        }
-
-        // An existing outfit: find it in the dresser now (slots can shift), and skip pieces it already has.
-        var existingIndex = -1;
-        if (job.Outfit.OutfitAlreadyStored)
-        {
-            var ids = MirageManager.Instance()->PrismBoxItemIds;
-            for (var i = 0; i < ids.Length; i++)
-                if (ids[i] % 1_000_000 == job.Outfit.OutfitId) { existingIndex = i; break; }
-            if (existingIndex < 0)
-            {
-                Problems.Add($"{name}: couldn't find the outfit in your dresser any more");
-                FinishJob(job, success: false);
+                // You closed the window without storing: stop, don't pull out the next outfit.
+                var open = AddonVisible(SetConvertAddon) || AddonVisible(SetConvertConfirmAddon);
+                if (open)
+                {
+                    job.WindowGoneSince = null;
+                    return;
+                }
+                job.WindowGoneSince ??= DateTime.UtcNow;
+                if (DateTime.UtcNow - job.WindowGoneSince > ClosedGrace && DateTime.UtcNow - job.OpenedAt > ClosedGrace)
+                    Abort($"the Outfit Glamour window for {name} was closed without storing (its pieces are in your bags)");
                 return;
             }
         }
-
-        var pieces = new[]
-        {
-            set.MainHand.RowId, set.OffHand.RowId, set.Head.RowId, set.Body.RowId, set.Hands.RowId, set.Legs.RowId,
-            set.Feet.RowId, set.Earrings.RowId, set.Necklace.RowId, set.Bracelets.RowId, set.Ring.RowId,
-        };
-
-        var gearsetItems = GearsetItemIds();
-        var found = new (InventoryType Type, ushort Slot, bool Hq)?[pieces.Length];
-        for (var k = 0; k < pieces.Length; k++)
-        {
-            var id = pieces[k];
-            if (id == 0) continue;
-            if (existingIndex >= 0 && MirageManager.Instance()->IsSetSlotUnlocked((uint)existingIndex, k)) continue;
-            if (gearsetItems.Contains(id))
-            {
-                Problems.Add($"{name}: left out {ItemName(id)} (it's in a gearset)");
-                continue;
-            }
-            found[k] = Locate(id);
-        }
-
-        // The game needs every piece in an outfit to be the same quality: use whichever there's more of.
-        var hqCount = found.Count(f => f is { Hq: true });
-        var nqCount = found.Count(f => f is { Hq: false });
-        var useHq = hqCount > nqCount;
-        if (hqCount > 0 && nqCount > 0)
-            Problems.Add($"{name}: left out {(useHq ? nqCount : hqCount)} {(useHq ? "NQ" : "HQ")} piece(s) (an outfit can't mix NQ and HQ)");
-
-        var containers = new InventoryType[pieces.Length];
-        var slots = new ushort[pieces.Length];
-        job.StoredItemIds.Clear();
-        job.CountsBefore.Clear();
-        for (var k = 0; k < pieces.Length; k++)
-        {
-            containers[k] = InventoryType.Invalid;
-            if (found[k] is not { } f || f.Hq != useHq) continue;
-            containers[k] = f.Type;
-            slots[k] = f.Slot;
-            job.StoredItemIds.Add(pieces[k]);
-            job.CountsBefore[pieces[k]] = RestoreStep.InventoryCount(pieces[k]);
-        }
-
-        if (job.StoredItemIds.Count == 0)
-        {
-            Problems.Add($"{name}: no pieces to store");
-            FinishJob(job, success: false);
-            return;
-        }
-
-        job.PrismsBefore = PrismsOwned();
-        if (job.PrismsBefore < job.StoredItemIds.Count)
-        {
-            Abort($"not enough glamour prisms for {name} (need {job.StoredItemIds.Count}, have {job.PrismsBefore})");
-            return;
-        }
-
-        job.StoreAttempts++;
-        bool sent;
-        fixed (InventoryType* c = containers)
-        fixed (ushort* s = slots)
-        {
-            Plugin.Log.Information($"[Outfit] storing {name} ({(existingIndex >= 0 ? $"existing at {existingIndex}" : "new")}): " +
-                                   string.Join(", ", job.StoredItemIds.Select(ItemName)) + $" attempt={job.StoreAttempts}");
-            sent = existingIndex >= 0
-                ? MirageManager.Instance()->StoreExistingOutfit((uint)existingIndex, c, s)
-                : MirageManager.Instance()->StoreNewOutfit(job.Outfit.OutfitId, c, s);
-        }
-
-        if (!sent)
-        {
-            Plugin.Log.Information($"[Outfit] game refused to store {name}");
-            nextActionAt = DateTime.UtcNow + RefusedRetryDelay;
-            return;
-        }
-
-        job.Phase = Phase.WaitingForStore;
-        job.StoreIssuedAt = DateTime.UtcNow;
     }
 
-    private void FinishJob(Job job, bool success)
+    private void Done()
     {
-        jobs.Dequeue();
-        if (success)
-        {
-            OutfitsDone++;
-            PiecesStored += job.StoredItemIds.Count;
-        }
-        nextActionAt = DateTime.UtcNow.AddMilliseconds(delayMs);
-        if (jobs.Count > 0) return;
-
-        Status = $"Done: made {OutfitsDone} outfit(s) from {PiecesStored} piece(s)" + (Problems.Count > 0 ? $", {Problems.Count} note(s)." : ".");
+        Status = $"Done: made {OutfitsDone} outfit(s)" + (Problems.Count > 0 ? $", {Problems.Count} note(s)." : ".");
         Plugin.Chat.Print($"[DresserTidy] {Status}");
         Finished?.Invoke();
     }
 
     // ---- Helpers -------------------------------------------------------------------------------
 
-    /// <summary>A copy of the item in your bags or Armoury Chest. Prefers copies without materia.</summary>
-    private static (InventoryType, ushort, bool)? Locate(uint itemId)
+    private static bool AddonVisible(string name)
+    {
+        var a = Plugin.GameGui.GetAddonByName(name);
+        return !a.IsNull && a.IsVisible;
+    }
+
+    /// <summary>Any piece of this outfit in your bags or Armoury Chest, to open the window with.</summary>
+    private static (uint ItemId, InventoryType Type, int Slot)? FirstPieceInInventory(OutfitCandidate outfit)
     {
         var im = InventoryManager.Instance();
-        (InventoryType, ushort, bool)? best = null;
-        var bestMateria = int.MaxValue;
+        var wanted = outfit.AllPieceIds;
         foreach (var t in RestoreStep.Bags.Concat(RestoreStep.Armoury))
         {
             var c = im->GetInventoryContainer(t);
@@ -294,32 +224,10 @@ public sealed unsafe class OutfitQueue
             for (var i = 0; i < c->Size; i++)
             {
                 var it = c->GetInventorySlot(i);
-                if (it == null || it->ItemId != itemId) continue;
-                var materia = it->GetMateriaCount();
-                if (materia < bestMateria)
-                {
-                    best = (t, (ushort)i, it->Flags.HasFlag(InventoryItem.ItemFlags.HighQuality));
-                    bestMateria = materia;
-                }
+                if (it != null && wanted.Contains(it->ItemId))
+                    return (it->ItemId, t, i);
             }
         }
-        return best;
+        return null;
     }
-
-    private static HashSet<uint> GearsetItemIds()
-    {
-        var set = new HashSet<uint>();
-        var module = RaptureGearsetModule.Instance();
-        if (module == null) return set;
-        foreach (ref var gs in module->Entries)
-        {
-            if (!gs.Flags.HasFlag(RaptureGearsetModule.GearsetFlag.Exists)) continue;
-            foreach (ref var gi in gs.Items)
-                if (gi.ItemId != 0) set.Add(gi.ItemId % 1_000_000);
-        }
-        return set;
-    }
-
-    private static string ItemName(uint id) =>
-        Plugin.DataManager.GetExcelSheet<Item>().TryGetRow(id, out var it) ? it.Name.ToString() : $"#{id}";
 }
