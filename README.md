@@ -20,6 +20,7 @@ Items used on a glamour plate are shown in green. With the default settings, **T
 |---|---|
 | **Not on a plate** | Dresser items that none of your 20 glamour plates use. |
 | **Outfits** | Loose items that belong to an outfit glamour, and how many slots you'd save by condensing them. If the outfit is already stored, it says so: use **Add Missing Outfit Gear** in the dresser. Otherwise restore the pieces and store them again with the dresser's **Outfit Glamour** button, which costs one prism per piece. |
+| **Outfits: make them** | **Make all outfits** does the whole job for you, one outfit at a time: it takes that outfit's loose pieces out of the dresser, stores them as an outfit glamour (a new one, or added to the one you already have), waits for the game to confirm, then moves on. A confirmation shows the prism cost (one per piece), how many you have, slots freed, and how many pieces are dyed (outfits don't keep dyes) or on a plate. Each outfit also has its own **Make this outfit** button. Pieces in a gearset are left out, NQ and HQ are never mixed in one outfit (the game doesn't allow it), and it stops if you run out of prisms. |
 | **Lookalikes** | Items with the same model that look identical: NQ and HQ copies, re-releases, recolours. One per group is marked **Keep**: whichever is on a plate, then the one with the most dye channels, then the lowest level (it can glamour onto more gear). **Tick all extras** ticks the others. |
 | **Rebuyable** | Items an NPC sells for gil, sorted by price, so you can buy them back later. Some shops need a quest or achievement first. |
 | **Can't wear** | Gear locked to a race or gender your character isn't. |
@@ -31,7 +32,6 @@ Each row's **Notes** column also shows the other tabs the item appears on, so yo
 
 - **Discard or sell anything.** Restored items go to your bags, and what happens next is up to you.
 - **Restore outfit glamours.** The dresser's own menu lets you pick which pieces to take out.
-- **Create outfits.** That costs prisms per piece, so it's left to the game's Outfit Glamour window. HaselTweaks' *Enhanced Glamour Dresser* can auto-select the pieces for you.
 
 ## Building
 
