@@ -21,15 +21,41 @@ public sealed class MainWindow : Window
     private readonly HashSet<uint> ticked = new();
     private bool wasOpen;
 
+    /// <summary>Skip reasons by dresser slot, shown in Notes after a run.</summary>
+    private readonly Dictionary<uint, string> skipNotes = new();
+    private DateTime? refreshAt;
+
     public MainWindow(Plugin plugin) : base("Dresser Tidy###DresserTidyMain")
     {
         this.plugin = plugin;
         Size = new Vector2(780, 560);
         SizeCondition = ImGuiCond.FirstUseEver;
-        plugin.Restorer.Finished += Refresh;
+        plugin.Restorer.Finished += OnRestoreFinished;
     }
 
     public override void OnOpen() => Refresh();
+
+    private void OnRestoreFinished()
+    {
+        Refresh();
+        ApplySkipped();
+        // The dresser list can lag behind the server for a moment; look again shortly.
+        refreshAt = DateTime.UtcNow.AddSeconds(1.5);
+    }
+
+    /// <summary>Re-tick skipped items (found by item, since dresser slots can shift) and note why.</summary>
+    private void ApplySkipped()
+    {
+        if (scan?.Error != null) return;
+        skipNotes.Clear();
+        foreach (var (item, reason) in plugin.Restorer.Skipped)
+        {
+            var match = scan!.Items.FirstOrDefault(i => i.RawId == item.RawId && !i.IsOutfit && !skipNotes.ContainsKey(i.Index));
+            if (match == null) continue; // it did leave the dresser after all
+            ticked.Add(match.Index);
+            skipNotes[match.Index] = reason;
+        }
+    }
 
     public void Refresh()
     {
@@ -52,6 +78,13 @@ public sealed class MainWindow : Window
 
     public override void Draw()
     {
+        if (refreshAt is { } at && DateTime.UtcNow >= at && !plugin.Restorer.IsRunning)
+        {
+            refreshAt = null;
+            Refresh();
+            ApplySkipped();
+        }
+
         var open = DresserScan.DresserOpen;
         if (open != wasOpen && !plugin.Restorer.IsRunning)
         {
@@ -108,6 +141,7 @@ public sealed class MainWindow : Window
                 var items = s.Items.Where(i => ticked.Contains(i.Index) && !i.IsOutfit).ToList();
                 plugin.Restorer.Start(items, plugin.Configuration.RestoreDelayMs);
                 ticked.Clear();
+                skipNotes.Clear();
             }
         }
         if (!dresserOpen && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
@@ -123,6 +157,16 @@ public sealed class MainWindow : Window
         }
         ImGui.SameLine();
         if (ImGui.Button("Untick all")) ticked.Clear();
+        ImGui.SameLine();
+        var delay = plugin.Configuration.RestoreDelayMs;
+        ImGui.SetNextItemWidth(120 * ImGuiHelpers.GlobalScale);
+        if (ImGui.SliderInt("Pause (ms)", ref delay, 300, 3000))
+        {
+            plugin.Configuration.RestoreDelayMs = delay;
+            plugin.Configuration.Save();
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Pause between restores, after each item has arrived in your inventory.\nRaise it if items are still being skipped.");
 
         var free = RestoreQueue.FreeBagSlots();
         ImGui.TextDisabled($"Restoring is free and puts items in your bags or Armoury Chest ({free} free bag slots). Outfit glamours aren't restored by this plugin.");
@@ -270,9 +314,10 @@ public sealed class MainWindow : Window
         }
     }
 
-    private static string Notes(DresserItem i)
+    private string Notes(DresserItem i)
     {
         var notes = new List<string>();
+        if (skipNotes.TryGetValue(i.Index, out var why)) notes.Add($"Skipped: {why}");
         if (i.IsOnPlate) notes.Add($"On plate {string.Join(", ", i.OnPlates)}");
         if (i.ArmoireId != null && !i.AlreadyInArmoire) notes.Add("Armoire OK");
         if (i.GilPrice != null) notes.Add("Rebuyable");
@@ -325,7 +370,9 @@ public sealed class MainWindow : Window
             var tex = Plugin.TextureProvider.GetFromGameIcon(new GameIconLookup(i.Icon, i.IsHq)).GetWrapOrEmpty();
             ImGui.Image(tex.Handle, new Vector2(ImGui.GetTextLineHeight()));
             ImGui.SameLine();
-            if (i.IsOnPlate)
+            if (skipNotes.ContainsKey(i.Index))
+                ImGui.TextColored(ImGuiColors.DalamudOrange, i.DisplayName);
+            else if (i.IsOnPlate)
                 ImGui.TextColored(ImGuiColors.HealerGreen, i.DisplayName);
             else
                 ImGui.Text(i.DisplayName);

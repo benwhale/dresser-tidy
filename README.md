@@ -10,7 +10,7 @@ A Dalamud plugin for a glamour dresser that's nearly full. It looks at everythin
 
 The top line shows how full your dresser is and how many slots your ticks would free. Ticks are shared across tabs, so you can tick things on several tabs and restore them all at once with **Restore N ticked**.
 
-Restoring uses the game's own **Restore Item**. It's free and puts items in your bags or Armoury Chest. It stops if you close the dresser. Items that can't be restored (no space, or a unique item you already hold) are skipped and listed.
+Restoring uses the game's own **Restore Item**. It's free and puts items in your bags or Armoury Chest. Each item has to arrive in your inventory before the next one starts, then there's a short pause (**Pause (ms)**, default 800). If the game refuses one, the plugin waits and tries again a few times. Anything still refused is skipped: it stays ticked, its name turns orange, and its **Notes** say why. The run stops if you close the dresser.
 
 Items used on a glamour plate are shown in green. With the default settings, **Tick all** skips them.
 
