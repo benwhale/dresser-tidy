@@ -1,0 +1,163 @@
+name: Auto-rebuild for new Dalamud versions
+
+# Runs daily. When stable Dalamud moves to a new API version (big game patches), this updates the
+# plugin to the matching Dalamud.NET.Sdk, builds it, and if it builds cleanly publishes a new
+# release automatically (the plugin repository picks it up within ~30 minutes). If it doesn't
+# build, nothing is published and an issue is opened with the errors instead.
+# "Builds cleanly" isn't the same as "works": a game window that changed in the patch only shows
+# up in game.
+
+on:
+  schedule:
+    - cron: '37 5 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Do everything except push, publish or open an issue
+        type: boolean
+        default: true
+      pretend_built_for_api:
+        description: Test only. Pretend the plugin is built for this API version (blank = read it from the project)
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: auto-rebuild
+  cancel-in-progress: false
+
+env:
+  PROJECT: DresserTidy/DresserTidy.csproj
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  auto-rebuild:
+    runs-on: windows-2022
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Check for a new Dalamud API version
+        id: check
+        shell: pwsh
+        run: |
+          $xml = Get-Content $env:PROJECT -Raw
+          if ($xml -notmatch 'Dalamud\.NET\.Sdk/(\d+)\.\d+\.\d+') { throw "Couldn't find the Dalamud.NET.Sdk version in $env:PROJECT" }
+          $current = [int]$Matches[1]
+          if ("${{ inputs.pretend_built_for_api }}" -ne "") {
+            $current = [int]"${{ inputs.pretend_built_for_api }}"
+            Write-Host "Test run: pretending the plugin is built for API $current."
+          }
+          $stable = (Invoke-RestMethod https://goatcorp.github.io/dalamud-distrib/version).AssemblyVersion
+          $api = [int]$stable.Split('.')[0]
+          Write-Host "The plugin builds for API $current. Stable Dalamud is $stable (API $api)."
+          if ($api -le $current) {
+            Write-Host "Nothing to do."
+            "update=false" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+
+          $sdk = (Invoke-RestMethod https://api.nuget.org/v3-flatcontainer/dalamud.net.sdk/index.json).versions |
+            Where-Object { $_ -notmatch '-' -and $_.StartsWith("$api.") } |
+            Sort-Object { [version]$_ } | Select-Object -Last 1
+          if (-not $sdk) {
+            Write-Host "Dalamud.NET.Sdk $api.x isn't on NuGet yet. Checking again tomorrow."
+            "update=false" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+
+          # Next version: bump the minor number of the latest release (or of the project's version).
+          $last = (gh release list --limit 1 --json tagName --jq '.[0].tagName' 2>$null)
+          if ($last -match '^v(\d+)\.(\d+)\.(\d+)$') { $major = [int]$Matches[1]; $minor = [int]$Matches[2] }
+          elseif ($xml -match '<Version>(\d+)\.(\d+)') { $major = [int]$Matches[1]; $minor = [int]$Matches[2] }
+          else { $major = 0; $minor = 0 }
+          $version = "$major.$($minor + 1).0"
+
+          Write-Host "Rebuilding for API $api with Dalamud.NET.Sdk $sdk as v$version."
+          "update=true" >> $env:GITHUB_OUTPUT
+          "api=$api" >> $env:GITHUB_OUTPUT
+          "sdk=$sdk" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Switch to the new SDK
+        if: steps.check.outputs.update == 'true'
+        shell: pwsh
+        run: |
+          $xml = Get-Content $env:PROJECT -Raw
+          $xml = $xml -replace 'Dalamud\.NET\.Sdk/[\d.]+', "Dalamud.NET.Sdk/${{ steps.check.outputs.sdk }}"
+          $xml = $xml -replace '<Version>[\d.]+</Version>', "<Version>${{ steps.check.outputs.version }}.0</Version>"
+          Set-Content $env:PROJECT $xml -NoNewline
+
+      - name: Install .NET
+        if: steps.check.outputs.update == 'true'
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Download Dalamud
+        if: steps.check.outputs.update == 'true'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri https://goatcorp.github.io/dalamud-distrib/latest.zip -OutFile dalamud.zip
+          Expand-Archive -Force dalamud.zip "$env:AppData\XIVLauncher\addon\Hooks\dev"
+
+      - name: Build
+        id: build
+        if: steps.check.outputs.update == 'true'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          dotnet build $env:PROJECT --configuration Release -p:Version=${{ steps.check.outputs.version }} 2>&1 | Tee-Object -FilePath build.log
+          exit $LASTEXITCODE
+
+      - name: Publish the rebuilt plugin
+        if: steps.check.outputs.update == 'true' && steps.build.outcome == 'success' && inputs.dry_run != true
+        shell: pwsh
+        run: |
+          $tag = "v${{ steps.check.outputs.version }}"
+          $zip = Get-ChildItem -Path DresserTidy/bin -Recurse -Filter latest.zip | Select-Object -First 1
+          if (-not $zip) { throw "The build didn't produce latest.zip" }
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add $env:PROJECT
+          git commit -m "Rebuild for Dalamud API ${{ steps.check.outputs.api }} (Dalamud.NET.Sdk ${{ steps.check.outputs.sdk }})"
+          git push
+
+          gh release create $tag $zip.FullName --target (git rev-parse HEAD) --title $tag `
+            --notes "Rebuilt automatically for Dalamud API ${{ steps.check.outputs.api }} (Dalamud.NET.Sdk ${{ steps.check.outputs.sdk }}). It builds cleanly, but hasn't been tried in game after the patch."
+
+      - name: Dry run summary
+        if: steps.check.outputs.update == 'true' && inputs.dry_run == true
+        shell: pwsh
+        run: |
+          Write-Host "Dry run: the build ${{ steps.build.outcome == 'success' && 'succeeded' || 'failed' }}. Would have published v${{ steps.check.outputs.version }} (Dalamud.NET.Sdk ${{ steps.check.outputs.sdk }}) or opened an issue. Nothing was pushed, published or opened."
+          if ("${{ steps.build.outcome }}" -ne "success") { exit 1 }
+
+      - name: Open an issue if it doesn't build
+        if: steps.check.outputs.update == 'true' && steps.build.outcome == 'failure' && inputs.dry_run != true
+        shell: pwsh
+        run: |
+          $api = "${{ steps.check.outputs.api }}"
+          $title = "Doesn't build for Dalamud API $api"
+          $existing = gh issue list --state open --search "in:title `"$title`"" --json number --jq 'length'
+          if ([int]$existing -gt 0) { Write-Host "An issue is already open."; exit 0 }
+
+          $errors = Select-String -Path build.log -Pattern ' error ' | ForEach-Object { $_.Line.Trim() } | Select-Object -Unique -First 40
+          $body = @"
+          Stable Dalamud has moved to API $api, and the automatic rebuild with Dalamud.NET.Sdk ${{ steps.check.outputs.sdk }} failed, so no release was published. The plugin will show as outdated in game until this is fixed.
+
+          Build errors:
+
+          ``````
+          $($errors -join "`n")
+          ``````
+
+          Full log: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          "@
+          gh issue create --title $title --body $body
