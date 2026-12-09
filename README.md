@@ -93,7 +93,11 @@ Then in game, open `/xlsettings` → **Experimental** → **Dev Plugin Locations
 
 ### Releasing a new version
 
-On GitHub, go to **Releases → Draft a new release**, type a new tag like `v1.2.3` (choose "Create new tag on publish"), click **Generate release notes**, then **Publish release**. (Or from a terminal: `gh release create v1.2.3 --generate-notes`.) The **Release** Action builds the plugin with that version and attaches `latest.zip` to the release, and the plugin repository picks it up within about 30 minutes.
+Any of these builds the plugin, publishes a release with `latest.zip`, and the plugin repository picks it up within about 30 minutes:
+
+- **Bump the version:** merge a change to `main` that raises `<Version>` in the `.csproj`. If that version hasn't been released yet, the **Release** Action releases it.
+- **Run it by hand:** Actions → **Release** → **Run workflow**. Leave the version blank to release the `.csproj`'s version, or type one like `1.2.3`.
+- **The classic way:** Releases → **Draft a new release**, type a new tag like `v1.2.3`, **Generate release notes**, then **Publish release**.
 
 ### Automatic rebuilds
 
