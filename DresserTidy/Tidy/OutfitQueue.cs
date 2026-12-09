@@ -47,6 +47,7 @@ public sealed unsafe class OutfitQueue
         public int Retoggles;
         public bool Rechecked;
         public bool HandedToYou;
+        public string? HandOverReason;
     }
 
     private readonly Queue<Job> jobs = new();
@@ -58,6 +59,12 @@ public sealed unsafe class OutfitQueue
 
     /// <summary>The game's Outfit Glamour window is open and waiting for you to click Store / Yes.</summary>
     public bool WaitingForYou => jobs.Count > 0 && jobs.Peek().Phase == Phase.WaitingForYou;
+
+    /// <summary>The plugin has stopped clicking and needs you to finish this outfit by hand.</summary>
+    public bool NeedsYou => WaitingForYou && jobs.Peek().HandedToYou;
+
+    /// <summary>Why it handed over to you (null if you chose to click yourself).</summary>
+    public string? HandOverReason => jobs.Count > 0 ? jobs.Peek().HandOverReason : null;
     public string? CurrentOutfit => jobs.Count > 0 ? jobs.Peek().Outfit.OutfitName : null;
     public int OutfitsDone { get; private set; }
     public int OutfitsTotal { get; private set; }
@@ -187,7 +194,9 @@ public sealed unsafe class OutfitQueue
 
             case Phase.WaitingForYou:
             {
-                Status = $"{name} ({progress}): check the pieces, then click \"Store as Glamour\" and \"Yes\" in the game window.";
+                Status = job.HandedToYou
+                    ? $"{name} ({progress}): waiting for you to click \"Store as Glamour\" and \"Yes\" in the game window."
+                    : $"{name} ({progress}): storing it for you...";
 
                 // The game only pre-selects the piece the window was opened with: select the rest.
                 if (!job.Filled && TrySelectPieces(name))
@@ -347,6 +356,7 @@ public sealed unsafe class OutfitQueue
     private void HandOver(Job job, string name, string why)
     {
         job.HandedToYou = true;
+        job.HandOverReason = why;
         Plugin.Log.Information($"[Outfit] handing {name} over to you: {why}");
         Problems.Add($"{name}: {why}, so it's waiting for you to click");
     }
