@@ -59,6 +59,9 @@ public sealed class OutfitCandidate
     /// <summary>Pieces of this outfit already in your bags or Armoury Chest (not in a gearset).</summary>
     public required List<string> InventoryPieces { get; init; }
 
+    /// <summary>Pieces kept out of this outfit, with why (gearset, wearing it, belongs in the armoire).</summary>
+    public List<string> LeftOut { get; init; } = new();
+
     /// <summary>Every item id in this outfit.</summary>
     public required HashSet<uint> AllPieceIds { get; init; }
 
@@ -226,11 +229,18 @@ public static unsafe class DresserScan
         var storedOutfits = result.Items.Where(i => i.IsOutfit).Select(i => i.ItemId).ToHashSet();
         var loose = result.Items.Where(i => !i.IsOutfit && i.OutfitId != null).GroupBy(i => i.OutfitId!.Value)
             .ToDictionary(g => g.Key, g => g.ToList());
-        var inInventory = OutfitPiecesInInventory();
+        var rules = OutfitRules.Take();
+        var inInventory = OutfitPiecesInInventory(rules);
 
         foreach (var outfitId in loose.Keys.Union(inInventory.Keys))
         {
-            var pieces = loose.GetValueOrDefault(outfitId) ?? new List<DresserItem>();
+            var leftOut = new List<string>();
+            var pieces = new List<DresserItem>();
+            foreach (var p in loose.GetValueOrDefault(outfitId) ?? new List<DresserItem>())
+            {
+                if (rules.Excluded(p.ItemId) is { } why) leftOut.Add($"{p.Name} ({why})");
+                else pieces.Add(p);
+            }
             var held = inInventory.GetValueOrDefault(outfitId) ?? new List<string>();
             var stored = storedOutfits.Contains(outfitId);
             if (!stored && pieces.Count + held.Count < 2) continue; // a lone piece isn't worth an outfit
@@ -245,24 +255,16 @@ public static unsafe class DresserScan
                 AllPieceIds = OutfitPieces(set).ToHashSet(),
                 TotalPieces = OutfitPieces(set).Count(),
                 OutfitAlreadyStored = stored,
+                LeftOut = leftOut,
             });
         }
         result.Outfits.Sort((a, b) => b.SlotsSaved != a.SlotsSaved ? b.SlotsSaved.CompareTo(a.SlotsSaved) : b.PieceCount.CompareTo(a.PieceCount));
     }
 
-    /// <summary>Outfit pieces sitting in your bags or Armoury Chest, by outfit. Gearset items are left out.</summary>
-    private static Dictionary<uint, List<string>> OutfitPiecesInInventory()
+    /// <summary>Outfit pieces sitting in your bags or Armoury Chest, by outfit. Pieces the outfit rules exclude are left out.</summary>
+    private static Dictionary<uint, List<string>> OutfitPiecesInInventory(OutfitRules.Snapshot rules)
     {
         var result = new Dictionary<uint, List<string>>();
-        var gearset = new HashSet<uint>();
-        var module = FFXIVClientStructs.FFXIV.Client.UI.Misc.RaptureGearsetModule.Instance();
-        if (module != null)
-            foreach (ref var gs in module->Entries)
-            {
-                if (!gs.Flags.HasFlag(FFXIVClientStructs.FFXIV.Client.UI.Misc.RaptureGearsetModule.GearsetFlag.Exists)) continue;
-                foreach (ref var gi in gs.Items)
-                    if (gi.ItemId != 0) gearset.Add(gi.ItemId % 1_000_000);
-            }
 
         var im = InventoryManager.Instance();
         var items = Plugin.DataManager.GetExcelSheet<Item>();
@@ -273,7 +275,7 @@ public static unsafe class DresserScan
             for (var i = 0; i < c->Size; i++)
             {
                 var it = c->GetInventorySlot(i);
-                if (it == null || it->ItemId == 0 || gearset.Contains(it->ItemId)) continue;
+                if (it == null || it->ItemId == 0 || rules.Excluded(it->ItemId) != null) continue;
                 if (!OutfitsByItem.TryGetValue(it->ItemId, out var sets)) continue;
                 var name = items.TryGetRow(it->ItemId, out var row) ? row.Name.ToString() : $"#{it->ItemId}";
                 foreach (var set in sets)

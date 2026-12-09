@@ -22,6 +22,9 @@ public sealed class Plugin : IDalamudPlugin
     private const string CommandName = "/dressertidy";
 
     public Configuration Configuration { get; }
+
+    /// <summary>The live settings, for code that isn't handed the plugin.</summary>
+    internal static Configuration Config { get; private set; } = null!;
     public RestoreQueue Restorer { get; }
     public OutfitQueue Outfitter { get; }
 
@@ -41,6 +44,7 @@ public sealed class Plugin : IDalamudPlugin
             Configuration.Version = 2;
             Configuration.Save();
         }
+        Config = Configuration;
         Restorer = new RestoreQueue();
         Outfitter = new OutfitQueue();
         MainWindow = new MainWindow(this);

@@ -14,6 +14,12 @@ public class Configuration : IPluginConfiguration
     /// <summary>Delay between individual restores, in milliseconds.</summary>
     public int RestoreDelayMs { get; set; } = 800;
 
+    /// <summary>Keep pieces the armoire accepts out of outfits (they belong in the armoire).</summary>
+    public bool OutfitsSkipArmoireItems { get; set; } = true;
+
+    /// <summary>Keep gearset pieces and anything you're wearing out of outfits.</summary>
+    public bool OutfitsSkipGearsetItems { get; set; } = true;
+
     /// <summary>When making outfits, click Store as Glamour, tick "store as outfit glamour" and Yes for you.</summary>
     public bool AutoConfirmOutfits { get; set; } = true;
 
