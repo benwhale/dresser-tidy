@@ -32,6 +32,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: DresserTidy
-          path: DresserTidy/bin/x64/Release/DresserTidy/latest.zip
+          path: DresserTidy/bin/**/DresserTidy/latest.zip
           if-no-files-found: error
           retention-days: 7

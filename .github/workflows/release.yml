@@ -43,6 +43,6 @@ jobs:
       - name: Publish the release
         uses: softprops/action-gh-release@v2
         with:
-          files: DresserTidy/bin/x64/Release/DresserTidy/latest.zip
+          files: DresserTidy/bin/**/DresserTidy/latest.zip
           generate_release_notes: true
           fail_on_unmatched_files: true
