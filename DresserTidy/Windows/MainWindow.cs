@@ -130,6 +130,7 @@ public sealed class MainWindow : Window
 
         Tab($"Not on a plate ({s.Items.Count(i => !i.IsOnPlate)})###plates", () => DrawNotOnPlate(s));
         Tab($"Outfits (save {s.Outfits.Sum(o => Math.Max(0, o.SlotsSaved))})###outfits", () => DrawOutfits(s));
+        Tab($"Missing pieces ({s.PartialOutfits.Sum(o => o.Missing.Count)})###missing", () => DrawMissing(s));
         Tab($"Lookalikes ({s.Lookalikes.Sum(g => g.Items.Count - 1)})###lookalikes", () => DrawLookalikes(s));
         Tab($"Rebuyable ({s.Items.Count(i => i.GilPrice != null)})###rebuy", () => DrawRebuyable(s));
         Tab($"Can't wear ({s.Items.Count(i => i.CantWearReason != null)})###cantwear", () => DrawCantWear(s));
@@ -296,6 +297,65 @@ public sealed class MainWindow : Window
                 ImGui.TextColored(ImGuiColors.DalamudYellow, "Left out: " + string.Join(", ", o.LeftOut));
             if (o.LoosePieces.Count > 0)
                 ItemTable($"o{o.OutfitId}", o.LoosePieces, true, ("Notes", i => Notes(i)));
+        }
+    }
+
+    private void DrawMissing(ScanResult s)
+    {
+        Explain("Outfit glamours in your dresser that are missing pieces, and how to get each one: crafted, sold by an NPC, " +
+                "exchanged for currency, or on the market board. Anything else (drops, quests, achievements) is listed on " +
+                "Garland Tools and Teamcraft; use the buttons. Outfits closest to complete are first.");
+        if (s.PartialOutfits.Count == 0)
+        {
+            ImGui.Text("Every outfit glamour in your dresser is complete.");
+            return;
+        }
+
+        var haveCount = s.PartialOutfits.Sum(o => o.Missing.Count(m => m.YouHaveIt != null));
+        if (haveCount > 0)
+            ImGui.TextColored(ImGuiColors.HealerGreen, $"You already have {haveCount} missing piece(s) somewhere. They're marked below.");
+
+        using var child = ImRaii.Child("missing", Vector2.Zero);
+        foreach (var o in s.PartialOutfits)
+        {
+            using var id = ImRaii.PushId((int)o.OutfitId);
+            if (!ImGui.CollapsingHeader($"{o.Name}: {o.Have} of {o.Total}, missing {o.Missing.Count}")) continue;
+
+            using var table = ImRaii.Table("m", 4, ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.Resizable,
+                new Vector2(0, (o.Missing.Count + 1.3f) * (ImGui.GetTextLineHeightWithSpacing() * 1.6f)));
+            if (!table) continue;
+            ImGui.TableSetupColumn("Piece", ImGuiTableColumnFlags.WidthStretch, 3);
+            ImGui.TableSetupColumn("Lv", ImGuiTableColumnFlags.WidthFixed, 30 * ImGuiHelpers.GlobalScale);
+            ImGui.TableSetupColumn("How to get it", ImGuiTableColumnFlags.WidthStretch, 5);
+            ImGui.TableSetupColumn("", ImGuiTableColumnFlags.WidthFixed, 150 * ImGuiHelpers.GlobalScale);
+            ImGui.TableHeadersRow();
+
+            foreach (var m in o.Missing)
+            {
+                using var rid = ImRaii.PushId((int)m.ItemId);
+                ImGui.TableNextRow();
+                ImGui.TableNextColumn();
+                var tex = Plugin.TextureProvider.GetFromGameIcon(new GameIconLookup(m.Icon)).GetWrapOrEmpty();
+                ImGui.Image(tex.Handle, new Vector2(ImGui.GetTextLineHeight()));
+                ImGui.SameLine();
+                ImGui.Text(m.Name);
+
+                ImGui.TableNextColumn();
+                ImGui.Text(m.LevelEquip.ToString());
+
+                ImGui.TableNextColumn();
+                if (m.YouHaveIt != null)
+                    ImGui.TextColored(ImGuiColors.HealerGreen, m.YouHaveIt);
+                if (m.Sources.Count > 0)
+                    ImGui.TextWrapped(string.Join(" · ", m.Sources));
+                else if (m.YouHaveIt == null)
+                    ImGui.TextDisabled("Not crafted, sold or tradeable: see the links");
+
+                ImGui.TableNextColumn();
+                if (ImGui.SmallButton("Garland Tools")) Dalamud.Utility.Util.OpenLink(ItemSources.GarlandToolsUrl(m.ItemId));
+                ImGui.SameLine();
+                if (ImGui.SmallButton("Teamcraft")) Dalamud.Utility.Util.OpenLink(ItemSources.TeamcraftUrl(m.ItemId));
+            }
         }
     }
 

@@ -74,6 +74,31 @@ public sealed class OutfitCandidate
     public int PieceCount => LoosePieces.Count + InventoryPieces.Count;
 }
 
+/// <summary>A piece an outfit glamour in your dresser doesn't have yet.</summary>
+public sealed class MissingPiece
+{
+    public required uint ItemId { get; init; }
+    public required string Name { get; init; }
+    public required ushort Icon { get; init; }
+    public required byte LevelEquip { get; init; }
+
+    /// <summary>If you already have it somewhere, where (so you can add it), else null.</summary>
+    public string? YouHaveIt { get; init; }
+
+    public required List<string> Sources { get; init; }
+}
+
+/// <summary>An outfit glamour in your dresser that's missing pieces.</summary>
+public sealed class PartialOutfit
+{
+    public required uint OutfitId { get; init; }
+    public required string Name { get; init; }
+    public required ushort Icon { get; init; }
+    public required int Have { get; init; }
+    public required int Total { get; init; }
+    public required List<MissingPiece> Missing { get; init; }
+}
+
 /// <summary>Dresser items that look the same (same slot and model).</summary>
 public sealed class LookalikeGroup
 {
@@ -97,6 +122,7 @@ public sealed class ScanResult
     public bool PlatesLoaded { get; init; }
     public bool ArmoireLoaded { get; init; }
     public List<OutfitCandidate> Outfits { get; } = new();
+    public List<PartialOutfit> PartialOutfits { get; } = new();
     public List<LookalikeGroup> Lookalikes { get; } = new();
     public string? Error { get; init; }
 
@@ -218,6 +244,7 @@ public static unsafe class DresserScan
         }
 
         BuildOutfitCandidates(result, setSheet, itemSheet);
+        BuildPartialOutfits(result, setSheet, itemSheet);
         BuildLookalikes(result);
         return result;
     }
@@ -299,6 +326,68 @@ public static unsafe class DresserScan
         }
         result.Lookalikes.Sort((a, b) => b.Items.Count.CompareTo(a.Items.Count));
     }
+
+    /// <summary>
+    /// Outfit glamours in your dresser that are missing pieces, with where to get each one.
+    /// "Has this piece" is the game's own check (MirageManager.IsSetSlotUnlocked), by
+    /// MirageStoreSetItem column (MainHand, OffHand, Head, Body, Hands, Legs, Feet, Earrings,
+    /// Necklace, Bracelets, Ring).
+    /// </summary>
+    private static void BuildPartialOutfits(ScanResult result, Lumina.Excel.ExcelSheet<MirageStoreSetItem> setSheet, Lumina.Excel.ExcelSheet<Item> itemSheet)
+    {
+        var mm = MirageManager.Instance();
+        var rules = OutfitRules.Take();
+        var looseInDresser = result.Items.Where(i => !i.IsOutfit).Select(i => i.ItemId).ToHashSet();
+
+        foreach (var outfit in result.Items.Where(i => i.IsOutfit))
+        {
+            if (!setSheet.TryGetRow(outfit.ItemId, out var set)) continue;
+            var columns = OutfitColumns(set);
+            var missing = new List<MissingPiece>();
+            var total = 0;
+            for (var col = 0; col < columns.Length; col++)
+            {
+                var id = columns[col];
+                if (id == 0) continue;
+                total++;
+                if (mm->IsSetSlotUnlocked(outfit.Index, col)) continue;
+                if (!itemSheet.TryGetRow(id, out var item)) continue;
+
+                string? have = null;
+                if (looseInDresser.Contains(id)) have = "Loose in your dresser: use the Outfits tab to add it";
+                else if (RestoreStep.InventoryCount(id) > 0)
+                    have = rules.Excluded(id) is { } why ? $"In your bags or Armoury Chest, but {why}" : "In your bags or Armoury Chest: use the Outfits tab to add it";
+                else if (rules.Wearing.Contains(id)) have = "You're wearing it";
+
+                missing.Add(new MissingPiece
+                {
+                    ItemId = id,
+                    Name = item.Name.ToString(),
+                    Icon = item.Icon,
+                    LevelEquip = item.LevelEquip,
+                    YouHaveIt = have,
+                    Sources = ItemSources.Describe(id),
+                });
+            }
+            if (missing.Count == 0) continue;
+
+            result.PartialOutfits.Add(new PartialOutfit
+            {
+                OutfitId = outfit.ItemId,
+                Name = outfit.Name,
+                Icon = outfit.Icon,
+                Have = total - missing.Count,
+                Total = total,
+                Missing = missing,
+            });
+        }
+        result.PartialOutfits.Sort((a, b) => a.Missing.Count != b.Missing.Count ? a.Missing.Count.CompareTo(b.Missing.Count) : string.CompareOrdinal(a.Name, b.Name));
+    }
+
+    /// <summary>The outfit's pieces by MirageStoreSetItem column (0 where it has no piece for that slot).</summary>
+    private static uint[] OutfitColumns(MirageStoreSetItem set) =>
+        [set.MainHand.RowId, set.OffHand.RowId, set.Head.RowId, set.Body.RowId, set.Hands.RowId, set.Legs.RowId,
+         set.Feet.RowId, set.Earrings.RowId, set.Necklace.RowId, set.Bracelets.RowId, set.Ring.RowId];
 
     private static IEnumerable<uint> OutfitPieces(MirageStoreSetItem set) =>
         new[] { set.MainHand.RowId, set.OffHand.RowId, set.Head.RowId, set.Body.RowId, set.Hands.RowId, set.Legs.RowId,
