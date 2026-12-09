@@ -94,3 +94,7 @@ Then in game, open `/xlsettings` → **Experimental** → **Dev Plugin Locations
 ### Releasing a new version
 
 On GitHub, go to **Releases → Draft a new release**, type a new tag like `v1.2.3` (choose "Create new tag on publish"), click **Generate release notes**, then **Publish release**. (Or from a terminal: `gh release create v1.2.3 --generate-notes`.) The **Release** Action builds the plugin with that version and attaches `latest.zip` to the release, and the plugin repository picks it up within about 30 minutes.
+
+### Automatic rebuilds
+
+The **Auto-rebuild** Action checks daily whether stable Dalamud has moved to a new API version (that happens with big game patches). If it has, it switches the plugin to the matching SDK, builds it and, if it builds cleanly, publishes a new release on its own. If the build fails, nothing is published and it opens an issue with the errors (GitHub emails you about new issues). To test it without a real update, run it from the Actions tab with **pretend_built_for_api** set to an older version and **dry_run** ticked.
