@@ -68,7 +68,7 @@ public sealed class RestoreQueue
         }
 
         steps.Dequeue();
-        nextActionAt = DateTime.UtcNow.AddMilliseconds(delayMs);
+        nextActionAt = Pace.Next(delayMs);
         if (steps.Count > 0) return;
         Status = Failed.Count == 0 ? $"Done: restored {Done}." : $"Done: restored {Done}, skipped {Failed.Count}.";
         Plugin.Chat.Print($"[DresserTidy] {Status}");
