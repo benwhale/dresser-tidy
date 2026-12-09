@@ -8,6 +8,7 @@
     <Description>Finds glamour dresser items that aren't on any glamour plate, could be condensed into outfits, look identical to something else you've stored, can be rebought from an NPC, can't be worn by your character, or belong in the armoire, and restores the ones you pick.</Description>
     <RepoUrl>https://github.com/benwhale/dresser-tidy</RepoUrl>
     <Tags>glamour;dresser;armoire;outfit;inventory</Tags>
+    <IconUrl>https://raw.githubusercontent.com/benwhale/dresser-tidy/main/images/icon.png</IconUrl>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 </Project>
