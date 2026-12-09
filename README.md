@@ -1,16 +1,28 @@
+<img align="left" src="images/icon.png" width="80" height="80" alt="Dresser Tidy icon"/>
+
 # Dresser Tidy
+
+Find what's wasting space in your glamour dresser, and tidy it up.
+<br clear="left"/>
 
 A Dalamud plugin for a glamour dresser that's nearly full. It looks at everything in your dresser and sorts out what's wasting space, then restores the items you tick so you can sell, discard or store them elsewhere.
 
 ## Install
 
-Add the plugin repository once, then install from the plugin list (you get updates automatically):
+This plugin isn't on the official Dalamud plugin list. It's available from [benwhale's plugin repository](https://github.com/benwhale/dalamud-plugins): add that to Dalamud once, and after that this plugin installs and updates like any other.
+
+You need [XIVLauncher](https://goatcorp.github.io/) with Dalamud (in-game plugins) enabled.
 
 1. In game, type `/xlsettings` and open the **Experimental** tab.
-2. Under **Custom Plugin Repositories**, paste
-   `https://raw.githubusercontent.com/benwhale/dalamud-plugins/main/repo.json`,
-   tick **Enabled**, click **+**, then **Save and Close**.
-3. Type `/xlplugins`, search for **Dresser Tidy** and click **Install**.
+2. Scroll past **Dev Plugin Locations** to **Custom Plugin Repositories**. If there's a warning, read it and accept it.
+3. Paste this URL into the empty box, click **+**, and make sure **Enabled** is ticked:
+   ```
+   https://raw.githubusercontent.com/benwhale/dalamud-plugins/main/repo.json
+   ```
+4. Click **Save and Close**.
+5. Type `/xlplugins`, search for **Dresser Tidy** and click **Install**.
+
+Adding the repository doesn't install anything by itself; it just makes the plugins available.
 
 ## Using it
 
@@ -20,7 +32,7 @@ Add the plugin repository once, then install from the plugin list (you get updat
 
 The top line shows how full your dresser is and how many slots your ticks would free. Ticks are shared across tabs, so you can tick things on several tabs and restore them all at once with **Restore N ticked**.
 
-Restoring uses the game's own **Restore Item**. It's free and puts items in your bags or Armoury Chest. Each item has to arrive in your inventory before the next one starts, then there's a short pause (**Pause (ms)**, default 800). If the game refuses one, the plugin waits and tries again a few times. Anything still refused is skipped: it stays ticked, its name turns orange, and its **Notes** say why. The run stops if you close the dresser.
+Restoring uses the game's own **Restore Item**. It's free and puts items in your bags or Armoury Chest. Each item has to arrive in your inventory before the next one starts, then there's a short pause (**Pause (ms)**, around 800 ms by default). Pauses vary each time, with the occasional longer break, so a long run never has a machine-perfect rhythm. If the game refuses one, the plugin waits and tries again a few times. Anything still refused is skipped: it stays ticked, its name turns orange, and its **Notes** say why. The run stops if you close the dresser.
 
 Items used on a glamour plate are shown in green. With the default settings, **Tick all** skips them.
 
@@ -44,7 +56,31 @@ Each row's **Notes** column also shows the other tabs the item appears on, so yo
 - **Discard or sell anything.** Restored items go to your bags, and what happens next is up to you.
 - **Restore outfit glamours.** The dresser's own menu lets you pick which pieces to take out.
 
-## Building it yourself
+## Status
+
+In regular use. Restoring, the tabs and making outfits have been tested in game. The newest additions (the Missing pieces tab, and skipping pieces an outfit already has) have had less use: check the Missing pieces tab against your dresser the first time.
+
+## Support
+
+Found a bug or have an idea? Open an issue on this repository's [Issues page](https://github.com/benwhale/dresser-tidy/issues). If something went wrong, include what you were doing and the plugin's lines from `/xllog` (type `DresserTidy` in its filter box).
+
+## Disclaimer
+
+Using any third-party plugin, including this one, is against the FINAL FANTASY XIV Terms of Service, and Square Enix has said that accounts using them can be suspended or banned. **You use this plugin at your own risk.**
+
+This plugin doesn't only change what you see. When you ask it to, it acts for you: it takes items out of your glamour dresser and stores outfit glamours by clicking through the game's own windows (spending your glamour prisms when it stores an outfit). Those are the same moves you could make by hand, made at a person's pace, and it never acts on its own. But they are real actions sent to the game's servers.
+
+To keep your risk low, don't show the plugin on stream or in screenshots, and don't talk about it in game or in public channels.
+
+This plugin is provided "as is", without warranty of any kind. The author isn't responsible for anything that happens to your account, items or game as a result of using it.
+
+## Legal
+
+FINAL FANTASY is a registered trademark of Square Enix Holdings Co., Ltd. FINAL FANTASY XIV © SQUARE ENIX CO., LTD. All Rights Reserved. This project is not affiliated with or endorsed by Square Enix.
+
+## For developers
+
+### Building it yourself
 
 Requires the .NET 10 SDK and Dalamud API 15.
 
@@ -55,14 +91,6 @@ dotnet build -c Release
 
 Then in game, open `/xlsettings` → **Experimental** → **Dev Plugin Locations**, add the full path to `DresserTidy\bin\Release\DresserTidy.dll`, and enable the plugin under `/xlplugins` → **Dev Tools**.
 
-## Not tested in game yet
-
-It compiles against Dalamud 15.0.4.2, but nothing has been tried in game yet. Start by reading the tabs without restoring anything, then try restoring a couple of items. Check `/xllog` if anything looks off.
-
-## Releasing a new version
+### Releasing a new version
 
 On GitHub, go to **Releases → Draft a new release**, type a new tag like `v1.2.3` (choose "Create new tag on publish"), click **Generate release notes**, then **Publish release**. (Or from a terminal: `gh release create v1.2.3 --generate-notes`.) The **Release** Action builds the plugin with that version and attaches `latest.zip` to the release, and the plugin repository picks it up within about 30 minutes.
-
-## Disclaimer
-
-Third-party tools are against the FFXIV Terms of Service. Use at your own risk.
