@@ -1,0 +1,48 @@
+name: Release
+
+# Push a tag like v1.2.3 to build the plugin and publish a GitHub release with latest.zip.
+# The tag sets the plugin version, so there's no version number to edit by hand.
+# The plugin repository (benwhale/dalamud-plugins) picks the new release up automatically.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-2022
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Download Dalamud
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri https://goatcorp.github.io/dalamud-distrib/latest.zip -OutFile dalamud.zip
+          Expand-Archive -Force dalamud.zip "$env:AppData\XIVLauncher\addon\Hooks\dev"
+
+      - name: Work out the version from the tag
+        id: version
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if ($tag -notmatch '^v(\d+\.\d+\.\d+)$') { throw "Tag '$tag' must look like v1.2.3" }
+          "version=$($Matches[1])" >> $env:GITHUB_OUTPUT
+
+      - name: Build
+        run: dotnet build DresserTidy/DresserTidy.csproj --configuration Release -p:Version=${{ steps.version.outputs.version }}
+
+      - name: Publish the release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: DresserTidy/bin/x64/Release/DresserTidy/latest.zip
+          generate_release_notes: true
+          fail_on_unmatched_files: true
