@@ -38,22 +38,34 @@ public static unsafe class GameClicks
         return true;
     }
 
-    /// <summary>Tick a checkbox if it isn't already ticked. Returns true if it's ticked afterwards.</summary>
-    public static bool Tick(AtkUnitBase* addon, uint nodeId)
+    /// <summary>Is this button there, visible and enabled?</summary>
+    public static bool IsButtonEnabled(AtkUnitBase* addon, uint nodeId)
+    {
+        if (addon == null) return false;
+        var button = addon->GetComponentButtonById(nodeId);
+        return button != null && button->IsEnabled && button->OwnerNode->AtkResNode.IsVisible();
+    }
+
+    /// <summary>
+    /// Sets a checkbox and tells its window, like a click would. The box's state is set first and
+    /// then the click event is sent, so the window reads the new state when it handles the event
+    /// (doing it the other way round leaves the box looking ticked while the window thinks it isn't).
+    /// The event is sent even if the box already shows the wanted state, so the window always hears
+    /// about it. Returns false if the checkbox isn't there or can't be used.
+    /// </summary>
+    public static bool SetCheckBox(AtkUnitBase* addon, uint nodeId, bool ticked)
     {
         if (addon == null) return false;
         var node = addon->GetComponentNodeById(nodeId);
         if (node == null) return false;
         var box = node->GetAsAtkComponentCheckBox();
         if (box == null || !box->IsEnabled || !box->OwnerNode->AtkResNode.IsVisible()) return false;
-        if (box->IsChecked) return true;
 
-        var res = box->OwnerNode->AtkResNode;
-        var evt = res.AtkEventManager.Event;
+        var evt = box->OwnerNode->AtkResNode.AtkEventManager.Event;
         if (evt == null) return false;
+        box->SetChecked(ticked);
         var data = stackalloc AtkEventData[1];
         addon->ReceiveEvent(evt->State.EventType, (int)evt->Param, evt, data);
-        box->SetChecked(true);
         return true;
     }
 }
