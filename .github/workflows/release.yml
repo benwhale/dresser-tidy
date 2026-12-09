@@ -1,12 +1,13 @@
 name: Release
 
-# Push a tag like v1.2.3 to build the plugin and publish a GitHub release with latest.zip.
-# The tag sets the plugin version, so there's no version number to edit by hand.
+# Publish a GitHub release with a tag like v1.2.3 (Releases -> Draft a new release, or
+# `gh release create v1.2.3 --generate-notes`). This builds the plugin with that version and
+# attaches latest.zip to the release. The tag sets the version, so there's nothing to edit by hand.
 # The plugin repository (benwhale/dalamud-plugins) picks the new release up automatically.
 
 on:
-  push:
-    tags: ['v*']
+  release:
+    types: [published]
 
 permissions:
   contents: write
@@ -33,7 +34,7 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          $tag = "${{ github.ref_name }}"
+          $tag = "${{ github.event.release.tag_name }}"
           if ($tag -notmatch '^v(\d+\.\d+\.\d+)$') { throw "Tag '$tag' must look like v1.2.3" }
           "version=$($Matches[1])" >> $env:GITHUB_OUTPUT
 
@@ -44,5 +45,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: DresserTidy/bin/**/DresserTidy/latest.zip
-          generate_release_notes: true
+          tag_name: ${{ github.event.release.tag_name }}
           fail_on_unmatched_files: true
