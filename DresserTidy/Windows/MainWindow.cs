@@ -242,6 +242,27 @@ public sealed class MainWindow : Window
             return;
         }
 
+        var cfg = plugin.Configuration;
+        var skipArmoire = cfg.OutfitsSkipArmoireItems;
+        if (ImGui.Checkbox("Keep armoire items out of outfits", ref skipArmoire))
+        {
+            cfg.OutfitsSkipArmoireItems = skipArmoire;
+            cfg.Save();
+            Refresh();
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Pieces the armoire accepts belong in the armoire (free, no size limit) rather than an outfit.\nUse the Armoire tab for them.");
+        ImGui.SameLine();
+        var skipGearset = cfg.OutfitsSkipGearsetItems;
+        if (ImGui.Checkbox("Keep gearset and worn items out of outfits", ref skipGearset))
+        {
+            cfg.OutfitsSkipGearsetItems = skipGearset;
+            cfg.Save();
+            Refresh();
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Pieces saved in a gearset or that you're wearing are never put into an outfit.\nTurn off only if you really mean to move them.");
+
         DrawMakeOutfits(s.Outfits, "all");
         ImGui.Spacing();
 
@@ -263,6 +284,8 @@ public sealed class MainWindow : Window
                 foreach (var p in o.LoosePieces) ticked.Remove(p.Index);
             if (o.InventoryPieces.Count > 0)
                 ImGui.TextDisabled("Already in your bags or Armoury Chest: " + string.Join(", ", o.InventoryPieces));
+            if (o.LeftOut.Count > 0)
+                ImGui.TextColored(ImGuiColors.DalamudYellow, "Left out: " + string.Join(", ", o.LeftOut));
             if (o.LoosePieces.Count > 0)
                 ItemTable($"o{o.OutfitId}", o.LoosePieces, true, ("Notes", i => Notes(i)));
         }
