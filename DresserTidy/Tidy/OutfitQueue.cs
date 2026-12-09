@@ -43,6 +43,7 @@ public sealed unsafe class OutfitQueue
         public DateTime StoreClickedAt = DateTime.MinValue;
         public DateTime YesClickedAt = DateTime.MinValue;
         public DateTime TickedAt = DateTime.MinValue;
+        public bool Rechecked;
         public bool HandedToYou;
     }
 
@@ -142,7 +143,7 @@ public sealed unsafe class OutfitQueue
             case Phase.Opening:
             {
                 Status = $"{name} ({progress}): opening the Outfit Glamour window";
-                var piece = FirstPieceInInventory(job.Outfit);
+                var piece = FirstPieceInInventory(job.Outfit, OutfitRules.Take());
                 if (piece is not { } p)
                 {
                     Abort($"none of the {name} pieces are in your bags or Armoury Chest");
@@ -174,6 +175,7 @@ public sealed unsafe class OutfitQueue
                 job.StoreClickedAt = DateTime.MinValue;
                 job.YesClickedAt = DateTime.MinValue;
                 job.TickedAt = DateTime.MinValue;
+                job.Rechecked = false;
                 job.HandedToYou = !autoConfirm;
                 nextActionAt = DateTime.UtcNow.AddMilliseconds(500);
                 return;
@@ -270,6 +272,22 @@ public sealed unsafe class OutfitQueue
         {
             // Let the window redraw with the selected pieces first.
             if (now - job.FilledAt < TimeSpan.FromMilliseconds(800)) return true;
+
+            // Last check: never store a piece the outfit rules exclude.
+            if (SelectionProblem() is { } problem)
+            {
+                if (!job.Rechecked)
+                {
+                    // The game may have re-selected something on redraw: fix it once more, then look again.
+                    job.Rechecked = true;
+                    TrySelectPieces(name);
+                    job.FilledAt = now;
+                    return true;
+                }
+                HandOver(job, name, problem);
+                return true;
+            }
+
             var window = GameClicks.Addon(SetConvertAddon);
             if (!GameClicks.ClickButton(window, GameClicks.StoreAsGlamourButton))
             {
@@ -305,13 +323,14 @@ public sealed unsafe class OutfitQueue
     // ---- Helpers -------------------------------------------------------------------------------
 
     /// <summary>
-    /// Selects every piece you have in the open Outfit Glamour window. The window lists the
-    /// outfit's pieces in its agent data; a piece is selected by setting where it is in your
-    /// inventory, then the window is told to redraw. Same approach as HaselTweaks' "Enhanced
-    /// Glamour Dresser" auto-fill (https://github.com/Haselnussbomber/HaselTweaks), extended to
-    /// the Armoury Chest, never using a gearset's copy, and keeping to one quality (NQ or HQ),
-    /// which the window requires.
-    /// Returns true once the window's data was ready (whether or not anything needed selecting).
+    /// Sets up the selection in the open Outfit Glamour window. First deselects anything the game
+    /// pre-selected that the outfit rules exclude (a gearset piece, something you're wearing, an
+    /// armoire item), then selects every other piece you have. A piece is selected by setting where
+    /// it is in your inventory, then the window is told to redraw. Same approach as HaselTweaks'
+    /// "Enhanced Glamour Dresser" auto-fill (https://github.com/Haselnussbomber/HaselTweaks),
+    /// extended to the Armoury Chest, the outfit rules, and one quality (NQ or HQ), which the
+    /// window requires.
+    /// Returns true once the window's data was ready.
     /// </summary>
     private static bool TrySelectPieces(string outfitName)
     {
@@ -319,11 +338,24 @@ public sealed unsafe class OutfitQueue
         var agent = AgentMiragePrismPrismSetConvert.Instance();
         if (agent == null || agent->Data == null || agent->Data->NumItemsInSet == 0) return false;
 
-        var gearset = GearsetItemIds();
+        var rules = OutfitRules.Take();
         var im = InventoryManager.Instance();
         var data = agent->Data;
+        var changed = false;
 
-        // Quality already chosen by a selected piece, if any.
+        // Deselect anything that breaks the rules.
+        foreach (ref var item in data->Items)
+        {
+            if (item.ItemId == 0 || item.InventoryType == InventoryType.Invalid) continue;
+            var why = rules.ExcludedAt(item.ItemId, item.InventoryType);
+            if (why == null) continue;
+            Plugin.Log.Information($"[Outfit] deselected {item.ItemId} for {outfitName}: {why}");
+            item.InventoryType = InventoryType.Invalid;
+            item.Slot = 0;
+            changed = true;
+        }
+
+        // Quality already chosen by a remaining selected piece, if any.
         bool? quality = null;
         foreach (ref var item in data->Items)
         {
@@ -336,14 +368,14 @@ public sealed unsafe class OutfitQueue
             }
         }
 
-        // Find candidates for each unselected piece.
+        // Find copies for each unselected piece that the rules allow.
         var found = new List<(int Index, InventoryType Type, ushort Slot, bool Hq)>();
         var i = 0;
         foreach (ref var item in data->Items)
         {
             var index = i++;
             if (item.ItemId == 0 || item.InventoryType != InventoryType.Invalid) continue;
-            if (gearset.Contains(item.ItemId)) continue;
+            if (rules.Excluded(item.ItemId) != null) continue;
             var itemId = item.ItemId;
             foreach (var t in RestoreStep.Bags.Concat(RestoreStep.Armoury))
             {
@@ -369,26 +401,30 @@ public sealed unsafe class OutfitQueue
             data->Items[pick.Index].InventoryType = pick.Type;
             data->Items[pick.Index].Slot = pick.Slot;
             selected++;
+            changed = true;
         }
 
         Plugin.Log.Information($"[Outfit] selected {selected} more piece(s) for {outfitName} ({(useHq ? "HQ" : "NQ")})");
-        if (selected > 0)
+        if (changed)
             agent->UpdateAddon(4); // redraw the window with the new selection
         return true;
     }
 
-    private static HashSet<uint> GearsetItemIds()
+    /// <summary>Why the current selection can't be stored (a piece breaks the outfit rules, or nothing is selected), or null if it's fine.</summary>
+    private static string? SelectionProblem()
     {
-        var set = new HashSet<uint>();
-        var module = FFXIVClientStructs.FFXIV.Client.UI.Misc.RaptureGearsetModule.Instance();
-        if (module == null) return set;
-        foreach (ref var gs in module->Entries)
+        var agent = AgentMiragePrismPrismSetConvert.Instance();
+        if (agent == null || agent->Data == null) return "the Outfit Glamour window isn't ready";
+        var rules = OutfitRules.Take();
+        var any = false;
+        foreach (ref var item in agent->Data->Items)
         {
-            if (!gs.Flags.HasFlag(FFXIVClientStructs.FFXIV.Client.UI.Misc.RaptureGearsetModule.GearsetFlag.Exists)) continue;
-            foreach (ref var gi in gs.Items)
-                if (gi.ItemId != 0) set.Add(gi.ItemId % 1_000_000);
+            if (item.ItemId == 0 || item.InventoryType == InventoryType.Invalid) continue;
+            any = true;
+            if (rules.ExcludedAt(item.ItemId, item.InventoryType) is { } why)
+                return $"a selected piece can't go in an outfit ({why})";
         }
-        return set;
+        return any ? null : "no pieces are selected";
     }
 
     private static bool AddonVisible(string name)
@@ -398,7 +434,7 @@ public sealed unsafe class OutfitQueue
     }
 
     /// <summary>Any piece of this outfit in your bags or Armoury Chest, to open the window with.</summary>
-    private static (uint ItemId, InventoryType Type, int Slot)? FirstPieceInInventory(OutfitCandidate outfit)
+    private static (uint ItemId, InventoryType Type, int Slot)? FirstPieceInInventory(OutfitCandidate outfit, OutfitRules.Snapshot rules)
     {
         var im = InventoryManager.Instance();
         var wanted = outfit.AllPieceIds;
@@ -409,7 +445,7 @@ public sealed unsafe class OutfitQueue
             for (var i = 0; i < c->Size; i++)
             {
                 var it = c->GetInventorySlot(i);
-                if (it != null && wanted.Contains(it->ItemId))
+                if (it != null && wanted.Contains(it->ItemId) && rules.Excluded(it->ItemId) == null)
                     return (it->ItemId, t, i);
             }
         }
