@@ -108,12 +108,20 @@ public sealed class MainWindow : Window
         }
 
         DrawHeader(s);
-        if (plugin.Outfitter.WaitingForYou)
+        var outfitter = plugin.Outfitter;
+        if (outfitter.NeedsYou)
+        {
+            // Only when the plugin has actually stopped clicking: say why and what to do.
+            ImGui.Spacing();
+            var why = outfitter.HandOverReason is { } r ? $"The plugin stopped because {r}. " : "";
+            ImGui.TextColored(ImGuiColors.DalamudYellow,
+                $"Your turn: {why}In the game's Outfit Glamour window for {outfitter.CurrentOutfit}, check the pieces, then click \"Store as Glamour\" and \"Yes\".");
+            ImGui.TextDisabled($"Outfit {outfitter.OutfitsDone + 1} of {outfitter.OutfitsTotal}. The run carries on once it's stored. Close that window to stop.");
+        }
+        else if (outfitter.WaitingForYou)
         {
             ImGui.Spacing();
-            ImGui.TextColored(ImGuiColors.DalamudYellow,
-                $"Your turn: in the game's Outfit Glamour window for {plugin.Outfitter.CurrentOutfit}, check the pieces, then click \"Store as Glamour\" and \"Yes\".");
-            ImGui.TextDisabled($"Outfit {plugin.Outfitter.OutfitsDone + 1} of {plugin.Outfitter.OutfitsTotal}. Close that window to stop.");
+            ImGui.TextDisabled($"Storing {outfitter.CurrentOutfit} for you (outfit {outfitter.OutfitsDone + 1} of {outfitter.OutfitsTotal}). Close the game's Outfit Glamour window to stop.");
         }
         ImGui.Separator();
 
