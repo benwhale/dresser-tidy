@@ -53,7 +53,7 @@ cd DresserTidy
 dotnet build -c Release
 ```
 
-Then in game, open `/xlsettings` → **Experimental** → **Dev Plugin Locations**, add the full path to `DresserTidy\bin\x64\Release\DresserTidy.dll`, and enable the plugin under `/xlplugins` → **Dev Tools**.
+Then in game, open `/xlsettings` → **Experimental** → **Dev Plugin Locations**, add the full path to `DresserTidy\bin\Release\DresserTidy.dll`, and enable the plugin under `/xlplugins` → **Dev Tools**.
 
 ## Not tested in game yet
 
