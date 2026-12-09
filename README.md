@@ -62,7 +62,7 @@ In regular use. Restoring, the tabs and making outfits have been tested in game.
 
 ## Support
 
-Found a bug or have an idea? Open an issue on this repository's [Issues page](https://github.com/benwhale/dresser-tidy/issues). If something went wrong, include what you were doing and the plugin's lines from `/xllog` (type `DresserTidy` in its filter box).
+This is a personal project shared with friends, as is. It isn't actively maintained, so issues and requests may go unanswered, and after a big game patch it may stop working until it's updated. If you do report a problem, include what you were doing and the plugin's lines from `/xllog` (type `DresserTidy` in its filter box).
 
 ## Disclaimer
 
