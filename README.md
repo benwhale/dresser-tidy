@@ -2,6 +2,16 @@
 
 A Dalamud plugin for a glamour dresser that's nearly full. It looks at everything in your dresser and sorts out what's wasting space, then restores the items you tick so you can sell, discard or store them elsewhere.
 
+## Install
+
+Add the plugin repository once, then install from the plugin list (you get updates automatically):
+
+1. In game, type `/xlsettings` and open the **Experimental** tab.
+2. Under **Custom Plugin Repositories**, paste
+   `https://raw.githubusercontent.com/benwhale/dalamud-plugins/main/repo.json`,
+   tick **Enabled**, click **+**, then **Save and Close**.
+3. Type `/xlplugins`, search for **Dresser Tidy** and click **Install**.
+
 ## Using it
 
 1. Go to an inn room and open the glamour dresser.
@@ -34,7 +44,7 @@ Each row's **Notes** column also shows the other tabs the item appears on, so yo
 - **Discard or sell anything.** Restored items go to your bags, and what happens next is up to you.
 - **Restore outfit glamours.** The dresser's own menu lets you pick which pieces to take out.
 
-## Building
+## Building it yourself
 
 Requires the .NET 10 SDK and Dalamud API 15.
 
@@ -43,11 +53,15 @@ cd DresserTidy
 dotnet build -c Release
 ```
 
-Then in game, open `/xlsettings` → **Experimental** → **Dev Plugin Locations**, add the full path to `DresserTidy\bin\x64\Release\DresserTidy.dll`, and enable the plugin under `/xlplugins` → **Dev Tools**.
+Then in game, open `/xlsettings` → **Experimental** → **Dev Plugin Locations**, add the full path to `DresserTidy\bin\Release\DresserTidy.dll`, and enable the plugin under `/xlplugins` → **Dev Tools**.
 
 ## Not tested in game yet
 
 It compiles against Dalamud 15.0.4.2, but nothing has been tried in game yet. Start by reading the tabs without restoring anything, then try restoring a couple of items. Check `/xllog` if anything looks off.
+
+## Releasing a new version
+
+Push a version tag, e.g. `git tag v1.2.3 && git push origin v1.2.3`. The **Release** Action builds the plugin with that version and publishes a GitHub release with `latest.zip`; the plugin repository picks it up within about 30 minutes.
 
 ## Disclaimer
 
