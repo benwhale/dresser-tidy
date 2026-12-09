@@ -60,6 +60,12 @@ public sealed class Plugin : IDalamudPlugin
         PluginInterface.UiBuilder.OpenConfigUi += MainWindow.Toggle;
         Framework.Update += Restorer.OnUpdate;
         Framework.Update += Outfitter.OnUpdate;
+        // Read the crafting/shop tables in the background so the first scan doesn't hitch.
+        System.Threading.Tasks.Task.Run(() =>
+        {
+            try { ItemSources.Describe(0); }
+            catch (System.Exception e) { Log.Warning(e, "Couldn't pre-load item sources"); }
+        });
         Log.Information($"Dresser Tidy v{typeof(Plugin).Assembly.GetName().Version} loaded from {PluginInterface.AssemblyLocation.FullName}");
     }
 

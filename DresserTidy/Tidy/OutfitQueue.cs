@@ -395,7 +395,8 @@ public sealed unsafe class OutfitQueue
         foreach (ref var item in data->Items)
         {
             if (item.ItemId == 0 || item.InventoryType == InventoryType.Invalid) continue;
-            var why = rules.ExcludedAt(item.ItemId, item.InventoryType);
+            var why = rules.ExcludedAt(item.ItemId, item.InventoryType)
+                      ?? (AlreadyInOutfit(data, item.MirageStoreSetItemColumn) ? "the outfit already has it" : null);
             if (why == null) continue;
             Plugin.Log.Information($"[Outfit] deselected {item.ItemId} for {outfitName}: {why}");
             item.InventoryType = InventoryType.Invalid;
@@ -416,7 +417,8 @@ public sealed unsafe class OutfitQueue
             }
         }
 
-        // Find copies for each unselected piece that the rules allow.
+        // Find copies for each unselected piece that the rules allow, skipping pieces an existing
+        // outfit already has (you'd be paying a prism for nothing).
         var found = new List<(int Index, InventoryType Type, ushort Slot, bool Hq)>();
         var i = 0;
         foreach (ref var item in data->Items)
@@ -424,6 +426,7 @@ public sealed unsafe class OutfitQueue
             var index = i++;
             if (item.ItemId == 0 || item.InventoryType != InventoryType.Invalid) continue;
             if (rules.Excluded(item.ItemId) != null) continue;
+            if (AlreadyInOutfit(data, item.MirageStoreSetItemColumn)) continue;
             var itemId = item.ItemId;
             foreach (var t in RestoreStep.Bags.Concat(RestoreStep.Armoury))
             {
@@ -458,6 +461,19 @@ public sealed unsafe class OutfitQueue
         return true;
     }
 
+    /// <summary>
+    /// When adding to an outfit already in the dresser: does it already have this piece? Checked
+    /// two ways (the window's own mask for the outfit, and the game's slot check), and either is enough.
+    /// </summary>
+    private static bool AlreadyInOutfit(AgentMiragePrismPrismSetConvert.AgentData* data, uint column)
+    {
+        if (!data->StoreInExistingOutfit || column > 31) return false;
+        if (data->SelectedSetIndex < data->ItemSetCount && data->SelectedSetIndex < 5 &&
+            (data->ItemSets[(int)data->SelectedSetIndex].SlotUnlockMask & (1u << (int)column)) != 0)
+            return true;
+        return MirageManager.Instance()->IsSetSlotUnlocked(data->PrismBoxIndex, (int)column);
+    }
+
     /// <summary>Why the current selection can't be stored (a piece breaks the outfit rules, or nothing is selected), or null if it's fine.</summary>
     private static string? SelectionProblem()
     {
@@ -471,6 +487,8 @@ public sealed unsafe class OutfitQueue
             any = true;
             if (rules.ExcludedAt(item.ItemId, item.InventoryType) is { } why)
                 return $"a selected piece can't go in an outfit ({why})";
+            if (AlreadyInOutfit(agent->Data, item.MirageStoreSetItemColumn))
+                return "a selected piece is already in the outfit";
         }
         return any ? null : "no pieces are selected";
     }
