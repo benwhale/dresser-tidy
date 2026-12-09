@@ -43,6 +43,8 @@ public sealed unsafe class OutfitQueue
         public DateTime StoreClickedAt = DateTime.MinValue;
         public DateTime YesClickedAt = DateTime.MinValue;
         public DateTime TickedAt = DateTime.MinValue;
+        public DateTime UntickedAt = DateTime.MinValue;
+        public int Retoggles;
         public bool Rechecked;
         public bool HandedToYou;
     }
@@ -175,6 +177,8 @@ public sealed unsafe class OutfitQueue
                 job.StoreClickedAt = DateTime.MinValue;
                 job.YesClickedAt = DateTime.MinValue;
                 job.TickedAt = DateTime.MinValue;
+                job.UntickedAt = DateTime.MinValue;
+                job.Retoggles = 0;
                 job.Rechecked = false;
                 job.HandedToYou = !autoConfirm;
                 nextActionAt = DateTime.UtcNow.AddMilliseconds(500);
@@ -236,19 +240,53 @@ public sealed unsafe class OutfitQueue
         if (confirm != null)
         {
             if (job.YesClickedAt != DateTime.MinValue) return false; // waiting for the game
-            if (!GameClicks.Tick(confirm, GameClicks.StoreAsOutfitCheckBox))
+
+            // Halfway through a re-tick: put the tick back on.
+            if (job.UntickedAt != DateTime.MinValue)
             {
-                HandOver(job, name, "couldn't tick \"store as outfit glamour\"");
+                if (!GameClicks.SetCheckBox(confirm, GameClicks.StoreAsOutfitCheckBox, true))
+                {
+                    HandOver(job, name, "couldn't tick \"store as outfit glamour\"");
+                    return true;
+                }
+                Plugin.Log.Information($"[Outfit] re-ticked \"store as outfit glamour\" for {name} (attempt {job.Retoggles})");
+                job.UntickedAt = DateTime.MinValue;
+                job.TickedAt = now;
+                nextActionAt = now.AddMilliseconds(500);
                 return true;
             }
-            // Let the tick register before pressing Yes.
+
+            // First time: tick it (state first, then the click event, so the window sees it).
             if (job.TickedAt == DateTime.MinValue)
             {
+                if (!GameClicks.SetCheckBox(confirm, GameClicks.StoreAsOutfitCheckBox, true))
+                {
+                    HandOver(job, name, "couldn't tick \"store as outfit glamour\"");
+                    return true;
+                }
                 Plugin.Log.Information($"[Outfit] ticked \"store as outfit glamour\" for {name}");
                 job.TickedAt = now;
                 nextActionAt = now.AddMilliseconds(500);
                 return true;
             }
+
+            // Yes still greyed out: the window didn't register the tick. Untick and re-tick, like
+            // doing it by hand, up to twice.
+            if (!GameClicks.IsButtonEnabled(confirm, GameClicks.YesButton))
+            {
+                if (job.Retoggles >= 2)
+                {
+                    HandOver(job, name, "the Yes button stayed greyed out (try unticking and re-ticking \"Store as Outfit Glamour\")");
+                    return true;
+                }
+                job.Retoggles++;
+                GameClicks.SetCheckBox(confirm, GameClicks.StoreAsOutfitCheckBox, false);
+                Plugin.Log.Information($"[Outfit] Yes is greyed out for {name}; unticking to re-tick");
+                job.UntickedAt = now;
+                nextActionAt = now.AddMilliseconds(300);
+                return true;
+            }
+
             if (!GameClicks.ClickButton(confirm, GameClicks.YesButton))
             {
                 HandOver(job, name, "the Yes button isn't available");
