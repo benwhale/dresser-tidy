@@ -46,6 +46,7 @@ public sealed unsafe class OutfitQueue
         public DateTime UntickedAt = DateTime.MinValue;
         public int Retoggles;
         public bool Rechecked;
+        public int RedrawWaitMs = Pace.Ms(800);
         public bool HandedToYou;
         public string? HandOverReason;
     }
@@ -129,7 +130,7 @@ public sealed unsafe class OutfitQueue
                 if (job.RestoreIndex >= job.Restores.Count)
                 {
                     job.Phase = Phase.Opening;
-                    nextActionAt = DateTime.UtcNow.AddMilliseconds(delayMs);
+                    nextActionAt = Pace.Next(delayMs);
                     return;
                 }
                 var step = job.Restores[job.RestoreIndex];
@@ -145,7 +146,7 @@ public sealed unsafe class OutfitQueue
                         break;
                 }
                 job.RestoreIndex++;
-                nextActionAt = DateTime.UtcNow.AddMilliseconds(delayMs);
+                nextActionAt = Pace.Next(delayMs);
                 return;
             }
 
@@ -188,7 +189,7 @@ public sealed unsafe class OutfitQueue
                 job.Retoggles = 0;
                 job.Rechecked = false;
                 job.HandedToYou = !autoConfirm;
-                nextActionAt = DateTime.UtcNow.AddMilliseconds(500);
+                nextActionAt = Pace.Soon(500);
                 return;
             }
 
@@ -215,7 +216,7 @@ public sealed unsafe class OutfitQueue
                     jobs.Dequeue();
                     OutfitsDone++;
                     // Give the game a moment to settle (and close/refresh its window) before the next outfit.
-                    nextActionAt = DateTime.UtcNow.AddMilliseconds(Math.Max(delayMs, 1200));
+                    nextActionAt = Pace.Next(Math.Max(delayMs, 1200));
                     if (jobs.Count == 0) Done();
                     return;
                 }
@@ -261,7 +262,7 @@ public sealed unsafe class OutfitQueue
                 Plugin.Log.Information($"[Outfit] re-ticked \"store as outfit glamour\" for {name} (attempt {job.Retoggles})");
                 job.UntickedAt = DateTime.MinValue;
                 job.TickedAt = now;
-                nextActionAt = now.AddMilliseconds(500);
+                nextActionAt = Pace.Soon(500);
                 return true;
             }
 
@@ -275,7 +276,7 @@ public sealed unsafe class OutfitQueue
                 }
                 Plugin.Log.Information($"[Outfit] ticked \"store as outfit glamour\" for {name}");
                 job.TickedAt = now;
-                nextActionAt = now.AddMilliseconds(500);
+                nextActionAt = Pace.Soon(500);
                 return true;
             }
 
@@ -292,7 +293,7 @@ public sealed unsafe class OutfitQueue
                 GameClicks.SetCheckBox(confirm, GameClicks.StoreAsOutfitCheckBox, false);
                 Plugin.Log.Information($"[Outfit] Yes is greyed out for {name}; unticking to re-tick");
                 job.UntickedAt = now;
-                nextActionAt = now.AddMilliseconds(300);
+                nextActionAt = Pace.Soon(300);
                 return true;
             }
 
@@ -303,7 +304,7 @@ public sealed unsafe class OutfitQueue
             }
             Plugin.Log.Information($"[Outfit] clicked Yes for {name}");
             job.YesClickedAt = now;
-            nextActionAt = now.AddMilliseconds(500);
+            nextActionAt = Pace.Soon(500);
             return true;
         }
 
@@ -318,7 +319,7 @@ public sealed unsafe class OutfitQueue
         if (job.StoreClickedAt == DateTime.MinValue)
         {
             // Let the window redraw with the selected pieces first.
-            if (now - job.FilledAt < TimeSpan.FromMilliseconds(800)) return true;
+            if (now - job.FilledAt < TimeSpan.FromMilliseconds(job.RedrawWaitMs)) return true;
 
             // Last check: never store a piece the outfit rules exclude.
             if (SelectionProblem() is { } problem)
@@ -343,7 +344,7 @@ public sealed unsafe class OutfitQueue
             }
             Plugin.Log.Information($"[Outfit] clicked Store as Glamour for {name}");
             job.StoreClickedAt = now;
-            nextActionAt = now.AddMilliseconds(400);
+            nextActionAt = Pace.Soon(400);
             return true;
         }
 

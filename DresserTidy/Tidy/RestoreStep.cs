@@ -85,7 +85,7 @@ public sealed unsafe class RestoreStep
         if (!MirageManager.Instance()->RestorePrismBoxItem((uint)index))
         {
             Plugin.Log.Information($"[Restore] game refused before sending: {State(index)}");
-            WaitUntil = now + RefusedRetryDelay; // usually just too soon after the last one
+            WaitUntil = now.AddMilliseconds(Pace.Ms((int)RefusedRetryDelay.TotalMilliseconds)); // usually just too soon after the last one
             return StepResult.Pending;
         }
 
