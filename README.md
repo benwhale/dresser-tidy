@@ -61,7 +61,7 @@ It compiles against Dalamud 15.0.4.2, but nothing has been tried in game yet. St
 
 ## Releasing a new version
 
-Push a version tag, e.g. `git tag v1.2.3 && git push origin v1.2.3`. The **Release** Action builds the plugin with that version and publishes a GitHub release with `latest.zip`; the plugin repository picks it up within about 30 minutes.
+On GitHub, go to **Releases → Draft a new release**, type a new tag like `v1.2.3` (choose "Create new tag on publish"), click **Generate release notes**, then **Publish release**. (Or from a terminal: `gh release create v1.2.3 --generate-notes`.) The **Release** Action builds the plugin with that version and attaches `latest.zip` to the release, and the plugin repository picks it up within about 30 minutes.
 
 ## Disclaimer
 
