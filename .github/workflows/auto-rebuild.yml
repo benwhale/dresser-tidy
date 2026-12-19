@@ -1,8 +1,11 @@
 name: Auto-rebuild for new Dalamud versions
 
-# Checks hourly (on a cheap Linux machine) whether stable Dalamud has moved to a new API version.
+# Started by the plugin repository (benwhale/dalamud-plugins), which checks every 30 minutes, for
+# free, whether stable Dalamud has moved to a new API version. (Checking on a schedule here would
+# spend this repository's Actions minutes, which are limited once it's private.)
 # That happens a few days after each big x.x patch, usually on a UK evening, and Dalamud comes back
-# already on the new version. Only then does the Windows build start: it switches the plugin to the
+# already on the new version. This checks again on a cheap Linux machine that the plugin really is
+# behind, and only then does the Windows build start: it switches the plugin to the
 # matching Dalamud.NET.Sdk, builds it, and if it builds cleanly publishes a new release (the plugin
 # repository picks it up within ~30 minutes). If it doesn't build, nothing is published and an
 # issue is opened with the errors instead.
@@ -10,8 +13,6 @@ name: Auto-rebuild for new Dalamud versions
 # up in game.
 
 on:
-  schedule:
-    - cron: '37 * * * *'
   workflow_dispatch:
     inputs:
       dry_run:
