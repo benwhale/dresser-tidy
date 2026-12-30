@@ -70,6 +70,8 @@ jobs:
           "go=true" >> $env:GITHUB_OUTPUT
           "version=$version" >> $env:GITHUB_OUTPUT
           "tag=$tag" >> $env:GITHUB_OUTPUT
+          # When the version isn't released yet, "gh release view" leaves a failing exit code behind.
+          exit 0
 
   release:
     needs: check
